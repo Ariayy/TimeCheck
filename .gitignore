@@ -1,0 +1,19 @@
+# Local personal worklog data & backups (NEVER commit personal records)
+data/
+
+# Machine-specific Windows shortcuts (generated locally via setup_shortcuts.py)
+*.lnk
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

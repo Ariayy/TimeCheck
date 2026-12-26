@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>工数速记 · 桌面小插件</title>
+  <link rel="icon" type="image/png" href="/favicon.png" />
+  <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+  <link rel="stylesheet" href="/widget.css" />
+</head>
+<body>
+  <div class="widget-shell" id="widgetShell">
+    <div class="top-accent" aria-hidden="true"></div>
+
+    <!-- Header -->
+    <header class="w-header">
+      <div class="w-today-meta">
+        <div class="w-logo" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="16" height="16" fill="none">
+            <circle cx="16" cy="16" r="10.5" stroke="currentColor" stroke-width="2.6" />
+            <path d="M16 10.2V16L20.4 18.6" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+            <circle cx="16" cy="16" r="2.2" fill="#FBBF24" />
+          </svg>
+        </div>
+        <div class="w-progress-wrap">
+          <div class="w-progress-text">
+            <span class="w-today-label">今日</span>
+            <strong class="mono" id="wTodayHours">0</strong>
+            <span class="w-goal-slash mono" id="wGoalText">/ 8h</span>
+          </div>
+          <div class="w-progress-bar">
+            <div class="w-progress-fill" id="wProgressFill" style="width: 0%"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="w-controls">
+        <!-- Mini stopwatch -->
+        <button type="button" class="w-timer-btn" id="wTimerBtn" title="点击开始/暂停计时；右键重置">
+          <span class="w-timer-dot"></span>
+          <span class="mono" id="wTimerText">计时</span>
+        </button>
+
+        <button type="button" class="w-icon-btn active" id="wPinBtn" title="置顶悬浮（始终保持在最前）" aria-pressed="true">
+          <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M12.5 3.5 16.5 7.5 13 11l.5 3.5-2.5-2.5L6.5 16.5 11 12 8.5 9.5 12 10l.5-6.5Z" stroke-linejoin="round"/>
+          </svg>
+        </button>
+
+        <button type="button" class="w-icon-btn" id="wCompactBtn" title="切换极简 / 展开视图">
+          <svg class="icon-collapse" viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9">
+            <path d="M5 12.5 10 7.5l5 5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <svg class="icon-expand" viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9">
+            <path d="M5 7.5 10 12.5l5-5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+
+        <button type="button" class="w-icon-btn" id="wThemeBtn" title="切换亮色 / 暗色主题">
+          <svg class="icon-sun" viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8">
+            <circle cx="10" cy="10" r="3.2"/>
+            <path d="M10 2.5v1.6m0 11.8v1.6M4.7 4.7l1.1 1.1m8.4 8.4 1.1 1.1M2.5 10h1.6m11.8 0h1.6M4.7 15.3l1.1-1.1m8.4-8.4 1.1-1.1" stroke-linecap="round"/>
+          </svg>
+          <svg class="icon-moon" viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M16.8 11.2A7 7 0 1 1 8.8 3.2a5.5 5.5 0 0 0 8 8Z" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+
+        <button type="button" class="w-icon-btn" id="wOpenMainBtn" title="打开完整工数手账主界面">
+          <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M11 4h5v5M16 4l-6.5 6.5M9 5H5.5A1.5 1.5 0 0 0 4 6.5v8A1.5 1.5 0 0 0 5.5 16h8a1.5 1.5 0 0 0 1.5-1.5V11" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Quick Entry Form -->
+    <form class="w-form" id="wForm" autocomplete="off">
+      <div class="w-row-meta">
+        <div class="w-date-group">
+          <input type="date" id="wDate" required title="日期" />
+          <button type="button" class="w-mini-chip" id="wTodayBtn" title="设为今天">今</button>
+          <button type="button" class="w-mini-chip" id="wYesterdayBtn" title="设为昨天">昨</button>
+        </div>
+
+        <div class="w-hours-wrap">
+          <input type="number" id="wHours" step="0.25" min="0.05" max="24" placeholder="工数" required />
+          <span class="w-hours-suffix">h</span>
+        </div>
+      </div>
+
+      <div class="w-quick-chips" id="wQuickChips">
+        <button type="button" class="w-chip" data-h="0.5">0.5h</button>
+        <button type="button" class="w-chip" data-h="1">1h</button>
+        <button type="button" class="w-chip" data-h="1.5">1.5h</button>
+        <button type="button" class="w-chip" data-h="2">2h</button>
+        <button type="button" class="w-chip" data-h="3">3h</button>
+        <button type="button" class="w-chip" data-h="4">4h</button>
+        <button type="button" class="w-chip" data-h="8">8h</button>
+        <button type="button" class="w-chip w-chip-timer hidden" id="wFillTimerBtn" title="将计时时长填入工数">填入计时</button>
+      </div>
+
+      <div class="w-row-input">
+        <input
+          type="text"
+          id="wContent"
+          list="wRecentList"
+          placeholder="输入作业内容，回车快速追加..."
+          required
+        />
+        <datalist id="wRecentList"></datalist>
+        <button type="submit" class="w-submit-btn" id="wSubmitBtn">
+          <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.3">
+            <path d="M10 4.2v11.6M4.2 10h11.6" stroke-linecap="round"/>
+          </svg>
+          <span>追加</span>
+        </button>
+      </div>
+    </form>
+
+    <!-- Recent Today's Logs (hidden in compact mode) -->
+    <section class="w-recent" id="wRecentSection">
+      <div class="w-recent-head">
+        <span class="w-recent-title" id="wRecentTitle">今日已记录</span>
+        <span class="w-pin-badge" id="wPinStatus">置顶悬浮中</span>
+      </div>
+      <ul class="w-list" id="wRecentListUl"></ul>
+    </section>
+
+    <!-- Status Toast -->
+    <div class="w-toast hidden" id="wToast"></div>
+  </div>
+
+  <script src="/widget.js"></script>
+</body>
+</html>
