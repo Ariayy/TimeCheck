@@ -22,6 +22,7 @@ from backend.icon_gen import generate_app_icon
 from backend.server import start_server
 
 RUNTIME_FILE = BASE_DIR / "data" / ".runtime.json"
+_LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def check_existing_instance() -> int | None:
@@ -33,7 +34,7 @@ def check_existing_instance() -> int | None:
         port = int(info.get("port", 0))
         if port <= 0:
             return None
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=0.6) as resp:
+        with _LOCAL_OPENER.open(f"http://127.0.0.1:{port}/api/health", timeout=0.6) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             if data.get("ok") and data.get("app") == "timecheck":
                 return port
@@ -51,7 +52,7 @@ def trigger_existing_window(port: int, widget: bool) -> None:
         method="POST",
         headers={"Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(req, timeout=2.5):
+    with _LOCAL_OPENER.open(req, timeout=2.5):
         pass
 
 

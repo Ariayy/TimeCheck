@@ -65,6 +65,91 @@
     return Number.isInteger(n) ? String(n) : String(n);
   }
 
+  const CN_DIGITS = {
+    零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 兩: 2,
+    三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9,
+  };
+
+  function cnToNum(token) {
+    const t = String(token || "").trim();
+    if (!t) return null;
+    if (t === "半") return 0.5;
+    if (/^\d+(\.\d+)?$/.test(t)) return Number(t);
+    if (t.includes("点")) {
+      const [l, r] = t.split("点", 2);
+      const intPart = l ? cnToNum(l) : 0;
+      if (intPart === null) return null;
+      let frac = "";
+      for (const ch of r) {
+        if (!(ch in CN_DIGITS)) return null;
+        frac += String(CN_DIGITS[ch]);
+      }
+      if (!frac) return null;
+      return Number(`${intPart}.${frac}`);
+    }
+    if (t in CN_DIGITS) return CN_DIGITS[t];
+    if (t.includes("十")) {
+      const [l, r] = t.split("十", 2);
+      const tens = l === "" ? 1 : CN_DIGITS[l];
+      const ones = r === "" ? 0 : CN_DIGITS[r];
+      if (tens !== undefined && ones !== undefined) return tens * 10 + ones;
+    }
+    return null;
+  }
+
+  function parseHoursInput(raw) {
+    const s = String(raw || "")
+      .trim()
+      .toLowerCase()
+      .replace(/[，。]/g, ".")
+      .replace(/\s+/g, "");
+    if (!s) return null;
+
+    let val = null;
+    const plain = s.replace(/(个小时|小时|时|hours?|hrs?|h)$/, "");
+    if (/^\d+(\.\d+)?$/.test(plain)) {
+      val = Number(plain);
+    }
+
+    if (val === null) {
+      const mHalf = s.match(/^(.+?)个半(?:小时|时)?$/);
+      if (mHalf) {
+        const base = cnToNum(mHalf[1]);
+        if (base !== null) val = base + 0.5;
+      }
+    }
+
+    if (val === null) {
+      const mHM = s.match(/^(.+?)(?:个小时|小时|时)(?:零)?(.+?)(?:分钟|分)?$/);
+      if (mHM) {
+        const hPart = cnToNum(mHM[1]);
+        if (hPart !== null) {
+          if (mHM[2] === "半") val = hPart + 0.5;
+          else {
+            const mPart = cnToNum(mHM[2]);
+            if (mPart !== null) val = hPart + mPart / 60;
+          }
+        }
+      }
+    }
+
+    if (val === null) {
+      const mMin = s.match(/^(.+?)(?:分钟|分|mins?|m)$/);
+      if (mMin) {
+        const mPart = cnToNum(mMin[1]);
+        if (mPart !== null) val = mPart / 60;
+      }
+    }
+
+    if (val === null) {
+      const mCn = s.match(/^(.+?)(?:个小时|小时|时)?$/);
+      if (mCn) val = cnToNum(mCn[1]);
+    }
+
+    if (val === null || Number.isNaN(val) || val <= 0 || val > 24) return null;
+    return Math.round(val * 100) / 100;
+  }
+
   function formatSize(bytes) {
     if (bytes < 1024) return `${bytes} B`;
     return `${(bytes / 1024).toFixed(1)} KB`;
@@ -199,6 +284,11 @@
     badge.textContent = `${pct}%`;
     badge.classList.toggle("done", pct >= 100);
     $("todayProgressFill").style.width = `${Math.min(100, pct)}%`;
+    const ring = $("todayRingArc");
+    if (ring) {
+      const circumference = 2 * Math.PI * 19;
+      ring.style.strokeDashoffset = String(circumference * (1 - Math.min(1, pct / 100)));
+    }
     $("kpiTodayGoalText").textContent =
       todayHours >= goal
         ? `已达每日目标 ${formatHours(goal)} 小时`
@@ -298,7 +388,7 @@
         const y = yFor(val);
         return `
           <line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="var(--border)" stroke-width="1" />
-          <text x="${padL - 7}" y="${y + 4}" text-anchor="end" fill="var(--text-muted)" font-size="11">${Math.round(val)}</text>
+          <text x="${padL - 8}" y="${y + 4}" text-anchor="end" fill="var(--text-muted)" font-size="12">${Math.round(val)}</text>
         `;
       })
       .join("");
@@ -317,22 +407,26 @@
           ? "url(#barGradMain)"
           : "var(--border-strong)";
         const showLabel = idx % 2 === 1 || d.isToday;
+        const todayBand = d.isToday
+          ? `<rect x="${cx - slotW * 0.42}" y="${padT}" width="${slotW * 0.84}" height="${chartH}" rx="8" fill="var(--accent-soft)" opacity="0.55" />`
+          : "";
 
         return `
           <g class="chart-bar-group" data-date="${d.iso}" data-weekday="${d.weekday}" data-hours="${formatHours(d.hours)}">
+            ${todayBand}
             <rect
               class="chart-bar-rect"
-              x="${x}" y="${y}" width="${barW}" height="${h}" rx="6"
+              x="${x}" y="${y}" width="${barW}" height="${h}" rx="7"
               fill="${fill}" opacity="${d.hours > 0 ? 1 : 0.45}"
             />
             ${
               d.hours > 0
-                ? `<text x="${cx}" y="${y - 6}" text-anchor="middle" fill="var(--text-secondary)" font-size="10.5" font-weight="600" style="paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round;">${formatHours(d.hours)}</text>`
+                ? `<text x="${cx}" y="${y - 6}" text-anchor="middle" fill="var(--text-secondary)" font-size="11.5" font-weight="600" style="paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round;">${formatHours(d.hours)}</text>`
                 : ""
             }
             ${
               showLabel
-                ? `<text x="${cx}" y="${H - 7}" text-anchor="middle" fill="${d.isToday ? "var(--accent-text)" : "var(--text-muted)"}" font-size="11" font-weight="${d.isToday ? "700" : "500"}">${d.isToday ? "今天" : d.short}</text>`
+                ? `<text x="${cx}" y="${H - 6}" text-anchor="middle" fill="${d.isToday ? "var(--accent-text)" : "var(--text-muted)"}" font-size="12" font-weight="${d.isToday ? "700" : "500"}">${d.isToday ? "今天" : d.short}</text>`
                 : ""
             }
           </g>
@@ -482,12 +576,25 @@
       }
     } else {
       empty.classList.add("hidden");
+      const dayCounts = new Map();
+      const dayTotals = new Map();
+      for (const r of rows) {
+        dayCounts.set(r.date, (dayCounts.get(r.date) || 0) + 1);
+        dayTotals.set(r.date, Math.round(((dayTotals.get(r.date) || 0) + Number(r.hours || 0)) * 100) / 100);
+      }
+      const seenDates = new Set();
+
       tbody.innerHTML = rows
         .map((e) => {
           const d = parseISODate(e.date);
           const dayIdx = d.getDay();
           const weekday = Number.isNaN(dayIdx) ? "" : WEEKDAYS[dayIdx];
           const isWeekend = dayIdx === 0 || dayIdx === 6;
+          const isFirstOfMultiDay = !seenDates.has(e.date) && (dayCounts.get(e.date) || 0) > 1;
+          seenDates.add(e.date);
+          const daySumBadge = isFirstOfMultiDay
+            ? `<span class="day-total-tag mono" title="当日合计">共 ${formatHours(dayTotals.get(e.date))}h</span>`
+            : "";
 
           return `
             <tr data-id="${e.id}">
@@ -495,6 +602,7 @@
                 <div class="date-cell">
                   <span class="date-main mono">${escapeHtml(e.date)}</span>
                   ${weekday ? `<span class="weekday-tag ${isWeekend ? "weekend" : ""}">${weekday}</span>` : ""}
+                  ${daySumBadge}
                 </div>
               </td>
               <td class="col-hours">
@@ -689,10 +797,48 @@
       $("inputDate").value = offsetDateISO(-1);
     });
 
+    function updateHoursPreview() {
+      const raw = $("inputHours").value.trim();
+      const badge = $("hoursPreviewBadge");
+      if (!raw) {
+        badge.classList.add("hidden");
+        return;
+      }
+      const parsed = parseHoursInput(raw);
+      if (parsed === null) {
+        badge.textContent = "范围 0.01~24";
+        badge.classList.add("invalid");
+        badge.classList.remove("hidden");
+      } else if (!/^\d+(\.\d+)?$/.test(raw)) {
+        badge.textContent = `= ${formatHours(parsed)}h`;
+        badge.classList.remove("invalid");
+        badge.classList.remove("hidden");
+      } else {
+        badge.classList.add("hidden");
+      }
+    }
+
+    $("inputHours").addEventListener("input", updateHoursPreview);
+
+    $("hoursDecBtn").addEventListener("click", () => {
+      const cur = parseHoursInput($("inputHours").value) || 1;
+      const next = Math.max(0.25, Math.round((cur - 0.5) * 100) / 100);
+      $("inputHours").value = formatHours(next);
+      updateHoursPreview();
+    });
+
+    $("hoursIncBtn").addEventListener("click", () => {
+      const cur = parseHoursInput($("inputHours").value) || 0;
+      const next = Math.min(24, Math.round((cur + 0.5) * 100) / 100);
+      $("inputHours").value = formatHours(next);
+      updateHoursPreview();
+    });
+
     $("quickHoursChips").addEventListener("click", (ev) => {
       const btn = ev.target.closest("[data-hours]");
       if (!btn) return;
       $("inputHours").value = btn.getAttribute("data-hours");
+      updateHoursPreview();
       $("quickHoursChips").querySelectorAll(".chip").forEach((c) => c.classList.remove("active"));
       btn.classList.add("active");
       $("inputContent").focus();
@@ -701,18 +847,25 @@
     $("entryForm").addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const date = $("inputDate").value;
-      const hours = $("inputHours").value;
+      const hours = parseHoursInput($("inputHours").value);
       const content = $("inputContent").value.trim();
-      if (!date || !hours || !content) return;
+      if (!date || !content) return;
+      if (hours === null) {
+        showToast("请输入有效的工数时长（0.01 ~ 24 小时，如 2 或 1.5）", "error");
+        $("inputHours").focus();
+        return;
+      }
 
       const btn = $("submitBtn");
       btn.disabled = true;
       try {
         const res = await api("/api/entries", {
           method: "POST",
-          body: JSON.stringify({ date, hours: Number(hours), content }),
+          body: JSON.stringify({ date, hours, content }),
         });
         state.entries = res.entries;
+        $("inputHours").value = formatHours(hours);
+        updateHoursPreview();
         $("inputContent").value = "";
         $("quickHoursChips").querySelectorAll(".chip").forEach((c) => c.classList.remove("active"));
         renderAll();
@@ -767,8 +920,13 @@
       ev.preventDefault();
       const id = Number($("editId").value);
       const date = $("editDate").value;
-      const hours = Number($("editHours").value);
+      const hours = parseHoursInput($("editHours").value);
       const content = $("editContent").value.trim();
+      if (hours === null) {
+        showToast("请输入有效的工数时长（0.01 ~ 24 小时，如 2 或 1.5）", "error");
+        $("editHours").focus();
+        return;
+      }
       try {
         const res = await api(`/api/entries/${id}`, {
           method: "PUT",

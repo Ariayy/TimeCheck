@@ -43,6 +43,85 @@
     return String(n);
   }
 
+  const CN_DIGITS = {
+    零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 兩: 2,
+    三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9,
+  };
+
+  function cnToNum(token) {
+    const t = String(token || "").trim();
+    if (!t) return null;
+    if (t === "半") return 0.5;
+    if (/^\d+(\.\d+)?$/.test(t)) return Number(t);
+    if (t.includes("点")) {
+      const [l, r] = t.split("点", 2);
+      const intPart = l ? cnToNum(l) : 0;
+      if (intPart === null) return null;
+      let frac = "";
+      for (const ch of r) {
+        if (!(ch in CN_DIGITS)) return null;
+        frac += String(CN_DIGITS[ch]);
+      }
+      if (!frac) return null;
+      return Number(`${intPart}.${frac}`);
+    }
+    if (t in CN_DIGITS) return CN_DIGITS[t];
+    if (t.includes("十")) {
+      const [l, r] = t.split("十", 2);
+      const tens = l === "" ? 1 : CN_DIGITS[l];
+      const ones = r === "" ? 0 : CN_DIGITS[r];
+      if (tens !== undefined && ones !== undefined) return tens * 10 + ones;
+    }
+    return null;
+  }
+
+  function parseHoursInput(raw) {
+    const s = String(raw || "")
+      .trim()
+      .toLowerCase()
+      .replace(/[，。]/g, ".")
+      .replace(/\s+/g, "");
+    if (!s) return null;
+
+    let val = null;
+    const plain = s.replace(/(个小时|小时|时|hours?|hrs?|h)$/, "");
+    if (/^\d+(\.\d+)?$/.test(plain)) val = Number(plain);
+
+    if (val === null) {
+      const mHalf = s.match(/^(.+?)个半(?:小时|时)?$/);
+      if (mHalf) {
+        const base = cnToNum(mHalf[1]);
+        if (base !== null) val = base + 0.5;
+      }
+    }
+    if (val === null) {
+      const mHM = s.match(/^(.+?)(?:个小时|小时|时)(?:零)?(.+?)(?:分钟|分)?$/);
+      if (mHM) {
+        const hPart = cnToNum(mHM[1]);
+        if (hPart !== null) {
+          if (mHM[2] === "半") val = hPart + 0.5;
+          else {
+            const mPart = cnToNum(mHM[2]);
+            if (mPart !== null) val = hPart + mPart / 60;
+          }
+        }
+      }
+    }
+    if (val === null) {
+      const mMin = s.match(/^(.+?)(?:分钟|分|mins?|m)$/);
+      if (mMin) {
+        const mPart = cnToNum(mMin[1]);
+        if (mPart !== null) val = mPart / 60;
+      }
+    }
+    if (val === null) {
+      const mCn = s.match(/^(.+?)(?:个小时|小时|时)?$/);
+      if (mCn) val = cnToNum(mCn[1]);
+    }
+    if (val === null || Number.isNaN(val) || val <= 0 || val > 24) return null;
+    return Math.round(val * 100) / 100;
+  }
+
   function escapeHtml(text) {
     return String(text)
       .replace(/&/g, "&amp;")
@@ -235,9 +314,14 @@
     $("wForm").addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const date = $("wDate").value;
-      const hours = Number($("wHours").value);
+      const hours = parseHoursInput($("wHours").value);
       const content = $("wContent").value.trim();
-      if (!date || !(hours > 0) || !content) return;
+      if (!date || !content) return;
+      if (hours === null) {
+        showToast("请输入有效工数（如 2、1.5 或 两小时）", true);
+        $("wHours").focus();
+        return;
+      }
 
       const submitBtn = $("wSubmitBtn");
       submitBtn.disabled = true;
@@ -247,6 +331,7 @@
           body: JSON.stringify({ date, hours, content }),
         });
         state.entries = res.entries;
+        $("wHours").value = formatHours(hours);
         $("wContent").value = "";
         $("wQuickChips").querySelectorAll("[data-h]").forEach((c) => c.classList.remove("active"));
         render();

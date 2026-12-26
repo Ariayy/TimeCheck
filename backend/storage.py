@@ -12,6 +12,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
 import shutil
 import threading
 from pathlib import Path
@@ -37,13 +38,108 @@ def format_hours(value: float) -> str:
     return text if text else "0"
 
 
+_CN_DIGITS = {
+    "零": 0,
+    "〇": 0,
+    "一": 1,
+    "二": 2,
+    "两": 2,
+    "兩": 2,
+    "三": 3,
+    "四": 4,
+    "五": 5,
+    "六": 6,
+    "七": 7,
+    "八": 8,
+    "九": 9,
+}
+
+
+def _cn_to_number(token: str) -> float | None:
+    """Convert simple Chinese numerals (e.g. '两', '十二', '一点五', '半') to float."""
+    t = token.strip()
+    if not t:
+        return None
+    if t == "半":
+        return 0.5
+    try:
+        return float(t)
+    except ValueError:
+        pass
+    if "点" in t:
+        left, right = t.split("点", 1)
+        int_part = _cn_to_number(left) if left else 0.0
+        if int_part is None:
+            return None
+        frac_digits = "".join(str(_CN_DIGITS[ch]) for ch in right if ch in _CN_DIGITS)
+        if not frac_digits or len(frac_digits) != len(right):
+            return None
+        return float(f"{int(int_part)}.{frac_digits}")
+    if t in _CN_DIGITS:
+        return float(_CN_DIGITS[t])
+    if "十" in t:
+        left, right = t.split("十", 1)
+        tens = 1 if left == "" else _CN_DIGITS.get(left)
+        ones = 0 if right == "" else _CN_DIGITS.get(right)
+        if tens is not None and ones is not None:
+            return float(tens * 10 + ones)
+    return None
+
+
 def parse_hours(raw: Any) -> float:
-    """Parse and validate hours value."""
+    """Parse and validate hours value (supports decimals, units, and Chinese expressions)."""
     if isinstance(raw, (int, float)):
         val = float(raw)
     else:
-        s = str(raw).strip().lower().replace("小时", "").replace("h", "").strip()
-        val = float(s)
+        s = str(raw).strip().lower()
+        s = s.replace("，", ".").replace("。", ".").replace(" ", "")
+        val = None
+
+        # Plain number or number with h/hr/小时
+        plain = re.sub(r"(个小时|小时|时|hours?|hrs?|h)$", "", s)
+        try:
+            val = float(plain)
+        except ValueError:
+            val = None
+
+        # Compound "X小时Y分" or "X小时半" or "X个半小时"
+        if val is None:
+            m_half = re.fullmatch(r"(.+?)个半(?:小时|时)?", s)
+            if m_half:
+                base = _cn_to_number(m_half.group(1))
+                if base is not None:
+                    val = base + 0.5
+
+        if val is None:
+            m_hm = re.fullmatch(r"(.+?)(?:个小时|小时|时)(?:零)?(.+?)(?:分钟|分)?", s)
+            if m_hm:
+                h_part = _cn_to_number(m_hm.group(1))
+                m_str = m_hm.group(2)
+                if h_part is not None:
+                    if m_str == "半":
+                        val = h_part + 0.5
+                    else:
+                        m_part = _cn_to_number(m_str)
+                        if m_part is not None:
+                            val = h_part + (m_part / 60.0)
+
+        # Minutes only: "90分钟", "30分", "45min"
+        if val is None:
+            m_min = re.fullmatch(r"(.+?)(?:分钟|分|mins?|m)", s)
+            if m_min:
+                m_part = _cn_to_number(m_min.group(1))
+                if m_part is not None:
+                    val = m_part / 60.0
+
+        # Chinese hours: "两小时", "半小时", "二点五小时"
+        if val is None:
+            m_cn = re.fullmatch(r"(.+?)(?:个小时|小时|时)?", s)
+            if m_cn:
+                val = _cn_to_number(m_cn.group(1))
+
+        if val is None:
+            raise ValueError("工数时长格式不正确，请输入数字（如 2 或 1.5）")
+
     if val <= 0 or val > 24:
         raise ValueError("工数时长必须在 0 到 24 小时之间")
     return round(val, 2)

@@ -337,7 +337,7 @@ html, body {
 
 .w-hours-wrap {
   position: relative;
-  width: 78px;
+  width: 86px;
   flex-shrink: 0;
 }
 
@@ -353,6 +353,7 @@ html, body {
   font-weight: 600;
   font-family: var(--font-mono);
   outline: none;
+  user-select: text;
 }
 
 .w-hours-suffix {

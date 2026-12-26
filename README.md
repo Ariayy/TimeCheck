@@ -61,7 +61,7 @@
 - Python 3.10+（无需 `pip install` 任何第三方库）
 
 ### 方式一：直接下载 Release 压缩包（推荐）
-1. 前往右侧 **[Releases](https://github.com/Ariayy/TimeCheck/releases)** 下载最新 `TimeCheck-v1.0.0.zip` 并解压到任意目录。
+1. 前往右侧 **[Releases](https://github.com/Ariayy/TimeCheck/releases/latest)** 下载最新 `TimeCheck-v1.0.1.zip` 并解压到任意目录。
 2. 在解压目录打开终端，运行一次初始化脚本生成本机图标与快捷方式：
    ```powershell
    python setup_shortcuts.py
