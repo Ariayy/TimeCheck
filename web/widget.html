@@ -12,7 +12,7 @@
   <div class="widget-shell" id="widgetShell">
     <div class="top-accent" aria-hidden="true"></div>
 
-    <!-- Header -->
+    <!-- Header (Timer removed) -->
     <header class="w-header">
       <div class="w-today-meta">
         <div class="w-logo" aria-hidden="true">
@@ -35,11 +35,7 @@
       </div>
 
       <div class="w-controls">
-        <!-- Mini stopwatch -->
-        <button type="button" class="w-timer-btn" id="wTimerBtn" title="点击开始/暂停计时；右键重置">
-          <span class="w-timer-dot"></span>
-          <span class="mono" id="wTimerText">计时</span>
-        </button>
+        <span class="w-pin-badge" id="wPinStatus">置顶悬浮中</span>
 
         <button type="button" class="w-icon-btn active" id="wPinBtn" title="置顶悬浮（始终保持在最前）" aria-pressed="true">
           <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -78,7 +74,7 @@
     <form class="w-form" id="wForm" autocomplete="off">
       <div class="w-row-meta">
         <div class="w-date-group">
-          <input type="date" id="wDate" required title="日期" />
+          <input type="date" id="wDate" required title="作業開始日 / 作業終了日" />
           <button type="button" class="w-mini-chip" id="wTodayBtn" title="设为今天">今</button>
           <button type="button" class="w-mini-chip" id="wYesterdayBtn" title="设为昨天">昨</button>
         </div>
@@ -97,18 +93,39 @@
         <button type="button" class="w-chip" data-h="3">3h</button>
         <button type="button" class="w-chip" data-h="4">4h</button>
         <button type="button" class="w-chip" data-h="8">8h</button>
-        <button type="button" class="w-chip w-chip-timer hidden" id="wFillTimerBtn" title="将计时时长填入工数">填入计时</button>
+        <span class="w-rm-hint hidden mono" id="wRedmineHint"></span>
       </div>
 
+      <!-- [担当者] [作業項目] [作业内容] [+ 追加] -->
       <div class="w-row-input">
+        <div class="w-assignee-wrap" title="下拉选择或手动输入 担当者">
+          <input
+            type="text"
+            id="wAssignee"
+            placeholder="担当者"
+            aria-label="担当者"
+          />
+          <button type="button" class="w-combo-toggle" id="wAssigneeToggleBtn" aria-label="展开 担当者 下拉列表" title="展开下拉列表">
+            <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M4 6.5 8 10.5l4-4" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+        </div>
+
+        <select id="wWorkItem" class="w-workitem-select" aria-label="作業項目" title="选择作業項目（选项在主界面设置）">
+          <option value="">作業項目</option>
+        </select>
+
         <input
           type="text"
           id="wContent"
+          class="w-content-input"
           list="wRecentList"
-          placeholder="输入作业内容，回车快速追加..."
+          placeholder="输入作业内容（如 #12345 ...），回车追加"
           required
         />
         <datalist id="wRecentList"></datalist>
+
         <button type="submit" class="w-submit-btn" id="wSubmitBtn">
           <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.3">
             <path d="M10 4.2v11.6M4.2 10h11.6" stroke-linecap="round"/>
@@ -118,11 +135,14 @@
       </div>
     </form>
 
+    <!-- Floating Assignee Dropdown Menu -->
+    <div class="w-combo-menu hidden" id="wAssigneeMenu" role="listbox"></div>
+
     <!-- Recent Today's Logs (hidden in compact mode) -->
     <section class="w-recent" id="wRecentSection">
       <div class="w-recent-head">
         <span class="w-recent-title" id="wRecentTitle">今日已记录</span>
-        <span class="w-pin-badge" id="wPinStatus">置顶悬浮中</span>
+        <span class="w-handler-pill" id="wHandlerPill"></span>
       </div>
       <ul class="w-list" id="wRecentListUl"></ul>
     </section>

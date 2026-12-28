@@ -5,25 +5,28 @@
 
   const state = {
     entries: [],
-    settings: { theme: "light", daily_goal: 8.0 },
+    months: [],
+    currentMonth: "",
+    settings: {
+      theme: "light",
+      daily_goal: 8.0,
+      assignees: [],
+      work_items: [],
+      handler: "",
+      last_assignee: "",
+      startup_mode: "main",
+    },
     startup: { enabled: false, shortcut_path: "", startup_dir: "" },
     backups: [],
     csvPath: "",
     dataDir: "",
-    range: "all",
+    range: "month",
     selectedDate: null,
     search: "",
     sortDesc: true,
     calYear: new Date().getFullYear(),
-    calMonth: new Date().getMonth(), // 0-indexed
-  };
-
-  // Timer state
-  const timer = {
-    running: false,
-    startedAt: 0,
-    accumulatedMs: 0,
-    rafId: null,
+    calMonth: new Date().getMonth(),
+    exportMonth: "",
   };
 
   const $ = (id) => document.getElementById(id);
@@ -38,12 +41,17 @@
   }
 
   function parseISODate(str) {
-    const [y, m, d] = str.split("-").map(Number);
-    return new Date(y, (m || 1) - 1, d || 1);
+    const [y, m, d] = String(str || "").split("-").map(Number);
+    return new Date(y || 2026, (m || 1) - 1, d || 1);
   }
 
   function todayISO() {
     return toISODate(new Date());
+  }
+
+  function currentMonthISO() {
+    const d = new Date();
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`;
   }
 
   function offsetDateISO(days) {
@@ -62,7 +70,17 @@
 
   function formatHours(val) {
     const n = Math.round((Number(val) || 0) * 100) / 100;
-    return Number.isInteger(n) ? String(n) : String(n);
+    return String(n);
+  }
+
+  function extractRedmine(text) {
+    const matches = [];
+    const re = /(#\d{5})\d*/g;
+    let m;
+    while ((m = re.exec(String(text || ""))) !== null) {
+      if (!matches.includes(m[1])) matches.push(m[1]);
+    }
+    return matches.join(" ");
   }
 
   const CN_DIGITS = {
@@ -107,9 +125,7 @@
 
     let val = null;
     const plain = s.replace(/(个小时|小时|时|hours?|hrs?|h)$/, "");
-    if (/^\d+(\.\d+)?$/.test(plain)) {
-      val = Number(plain);
-    }
+    if (/^\d+(\.\d+)?$/.test(plain)) val = Number(plain);
 
     if (val === null) {
       const mHalf = s.match(/^(.+?)个半(?:小时|时)?$/);
@@ -118,7 +134,6 @@
         if (base !== null) val = base + 0.5;
       }
     }
-
     if (val === null) {
       const mHM = s.match(/^(.+?)(?:个小时|小时|时)(?:零)?(.+?)(?:分钟|分)?$/);
       if (mHM) {
@@ -132,7 +147,6 @@
         }
       }
     }
-
     if (val === null) {
       const mMin = s.match(/^(.+?)(?:分钟|分|mins?|m)$/);
       if (mMin) {
@@ -140,12 +154,10 @@
         if (mPart !== null) val = mPart / 60;
       }
     }
-
     if (val === null) {
       const mCn = s.match(/^(.+?)(?:个小时|小时|时)?$/);
       if (mCn) val = cnToNum(mCn[1]);
     }
-
     if (val === null || Number.isNaN(val) || val <= 0 || val > 24) return null;
     return Math.round(val * 100) / 100;
   }
@@ -156,7 +168,7 @@
   }
 
   function escapeHtml(text) {
-    return String(text)
+    return String(text ?? "")
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
@@ -176,7 +188,7 @@
       el.style.transform = "translateY(8px)";
       el.style.transition = "all 0.2s ease";
       setTimeout(() => el.remove(), 210);
-    }, 2600);
+    }, 2400);
   }
 
   // ---------- API Layer ----------
@@ -186,9 +198,7 @@
       ...options,
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(data.error || `请求失败 (${res.status})`);
-    }
+    if (!res.ok) throw new Error(data.error || `请求失败 (${res.status})`);
     return data;
   }
 
@@ -196,14 +206,23 @@
     try {
       const data = await api("/api/state");
       state.entries = data.entries || [];
-      state.settings = data.settings || state.settings;
+      state.months = data.months || [];
+      state.currentMonth = data.current_month || currentMonthISO();
+      state.settings = { ...state.settings, ...(data.settings || {}) };
       state.startup = data.startup || state.startup;
       state.backups = data.backups || [];
       state.csvPath = data.csv_path || "";
       state.dataDir = data.data_dir || "";
+      if (!state.exportMonth) {
+        state.exportMonth = state.currentMonth;
+        $("exportMonthInput").value = state.exportMonth;
+      }
+      if (!$("inputAssignee").value && state.settings.last_assignee) {
+        $("inputAssignee").value = state.settings.last_assignee;
+      }
       applyTheme(state.settings.theme || "light");
       renderAll();
-      if (!silent) showToast("已同步本地 CSV 数据", "success");
+      if (!silent) showToast("已同步本地月度 CSV 数据", "success");
     } catch (err) {
       showToast(err.message || "加载数据失败", "error");
     }
@@ -213,11 +232,12 @@
     document.documentElement.setAttribute("data-theme", theme === "dark" ? "dark" : "light");
   }
 
-  // ---------- Aggregation Helpers ----------
+  // ---------- Aggregation ----------
   function groupHoursByDate(entries) {
     const map = new Map();
     for (const e of entries) {
-      map.set(e.date, Math.round(((map.get(e.date) || 0) + Number(e.hours || 0)) * 100) / 100);
+      const d = e.start_date || e.date;
+      map.set(d, Math.round(((map.get(d) || 0) + Number(e.hours || 0)) * 100) / 100);
     }
     return map;
   }
@@ -225,36 +245,120 @@
   function getFilteredEntries() {
     const today = todayISO();
     const weekStart = getMondayISO();
-    const monthPrefix = today.slice(0, 7);
+    const activeMonth = state.exportMonth || currentMonthISO();
     const q = state.search.trim().toLowerCase();
 
-    let list = state.entries.filter((e) => {
+    const list = state.entries.filter((e) => {
+      const sDate = e.start_date || e.date || "";
       if (state.selectedDate) {
-        if (e.date !== state.selectedDate) return false;
+        if (sDate !== state.selectedDate) return false;
       } else if (state.range === "today") {
-        if (e.date !== today) return false;
+        if (sDate !== today) return false;
       } else if (state.range === "week") {
-        if (e.date < weekStart || e.date > today) return false;
+        if (sDate < weekStart || sDate > today) return false;
       } else if (state.range === "month") {
-        if (!e.date.startsWith(monthPrefix)) return false;
+        if (!sDate.startsWith(activeMonth)) return false;
       }
 
       if (q) {
-        const hay = `${e.date} ${e.content} ${e.hours}`.toLowerCase();
+        const hay = [
+          e.mgmt_no,
+          e.ext_case_no,
+          e.redmine,
+          e.assignee,
+          e.handler,
+          e.start_date,
+          e.end_date,
+          e.work_item,
+          e.content,
+          e.hours,
+        ]
+          .join(" ")
+          .toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
 
     list.sort((a, b) => {
-      if (a.date !== b.date) {
-        return state.sortDesc
-          ? b.date.localeCompare(a.date)
-          : a.date.localeCompare(b.date);
+      const da = a.start_date || a.date || "";
+      const db = b.start_date || b.date || "";
+      if (da !== db) {
+        return state.sortDesc ? db.localeCompare(da) : da.localeCompare(db);
       }
-      return state.sortDesc ? b.id - a.id : a.id - b.id;
+      return state.sortDesc ? b.row_index - a.row_index : a.row_index - b.row_index;
     });
     return list;
+  }
+
+  function getAssigneeOptions() {
+    return Array.isArray(state.settings.assignees) ? state.settings.assignees : [];
+  }
+
+  function getWorkItemOptions() {
+    return Array.isArray(state.settings.work_items) ? state.settings.work_items : [];
+  }
+
+  function buildWorkItemSelectOptions(selectedVal) {
+    const items = getWorkItemOptions();
+    const cur = String(selectedVal || "").trim();
+    const opts = [`<option value="">（未選択）</option>`];
+    let matched = cur === "";
+    for (const item of items) {
+      const sel = item === cur ? " selected" : "";
+      if (item === cur) matched = true;
+      opts.push(`<option value="${escapeHtml(item)}"${sel}>${escapeHtml(item)}</option>`);
+    }
+    if (cur && !matched) {
+      opts.push(`<option value="${escapeHtml(cur)}" selected>${escapeHtml(cur)}</option>`);
+    }
+    return opts.join("");
+  }
+
+  // ---------- Floating Assignee Combobox Popover ----------
+  let activeComboInput = null;
+
+  function closeAssigneeComboMenu() {
+    activeComboInput = null;
+    $("assigneeComboMenu").classList.add("hidden");
+  }
+
+  function openAssigneeComboMenu(inputEl, { showAll = true } = {}) {
+    activeComboInput = inputEl;
+    const menu = $("assigneeComboMenu");
+    const options = getAssigneeOptions();
+    const curVal = inputEl.value.trim();
+    const q = showAll ? "" : curVal.toLowerCase();
+    const filtered = q ? options.filter((o) => o.toLowerCase().includes(q)) : options;
+
+    if (options.length === 0) {
+      menu.innerHTML = `<div class="combo-empty">暂未预设 担当者，可在右上角「设置」中添加，或直接手动输入</div>`;
+    } else if (filtered.length === 0) {
+      menu.innerHTML = `<div class="combo-empty">无匹配预设项，可直接手动输入使用</div>`;
+    } else {
+      menu.innerHTML = filtered
+        .map((name) => {
+          const isSel = name === curVal;
+          return `
+            <button type="button" class="combo-option ${isSel ? "selected" : ""}" data-combo-val="${escapeHtml(name)}">
+              <span>${escapeHtml(name)}</span>
+              ${isSel ? "<span>✓</span>" : ""}
+            </button>`;
+        })
+        .join("");
+    }
+
+    const rect = inputEl.getBoundingClientRect();
+    const width = Math.max(rect.width, 152);
+    const spaceBelow = window.innerHeight - rect.bottom - 12;
+    const estHeight = Math.min(230, Math.max(46, filtered.length * 36 + 14));
+    const top = spaceBelow >= estHeight ? rect.bottom + 4 : Math.max(8, rect.top - estHeight - 4);
+    const left = Math.min(window.innerWidth - width - 8, Math.max(8, rect.left));
+
+    menu.style.width = `${width}px`;
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
+    menu.classList.remove("hidden");
   }
 
   // ---------- Rendering ----------
@@ -263,7 +367,7 @@
     renderTrendChart();
     renderCalendar();
     renderTable();
-    renderRecentDatalist();
+    renderDatalists();
     renderSettingsUI();
   }
 
@@ -273,7 +377,6 @@
     const mondayDate = parseISODate(mondayStr);
     const monthPrefix = today.slice(0, 7);
     const goal = Number(state.settings.daily_goal || 8);
-
     const byDate = groupHoursByDate(state.entries);
 
     // Today
@@ -294,7 +397,7 @@
         ? `已达每日目标 ${formatHours(goal)} 小时`
         : `距目标 ${formatHours(goal)} 小时还差 ${formatHours(goal - todayHours)} 小时`;
 
-    // This Week (Mon - Sun)
+    // This Week
     let weekHours = 0;
     let weekDays = 0;
     const sparkData = [];
@@ -341,7 +444,7 @@
     // Cumulative
     const totalHours = state.entries.reduce((acc, e) => acc + Number(e.hours || 0), 0);
     $("kpiTotalHours").textContent = formatHours(totalHours);
-    $("kpiTotalCount").textContent = `共 ${state.entries.length} 条工数明细`;
+    $("kpiTotalCount").textContent = `共 ${state.entries.length} 条 · ${state.months.length} 个月度文件`;
   }
 
   function renderTrendChart() {
@@ -380,9 +483,7 @@
     const yFor = (val) => padT + chartH - (val / maxVal) * chartH;
     const goalY = yFor(goal);
 
-    // Grid lines
-    const gridSteps = [0, 0.5, 1];
-    const gridLines = gridSteps
+    const gridLines = [0, 0.5, 1]
       .map((ratio) => {
         const val = Math.round(maxVal * ratio * 10) / 10;
         const y = yFor(val);
@@ -468,10 +569,7 @@
       });
       g.addEventListener("mousemove", moveTooltip);
       g.addEventListener("mouseleave", () => tooltip.classList.add("hidden"));
-      g.addEventListener("click", () => {
-        const dt = g.getAttribute("data-date");
-        toggleDateFilter(dt);
-      });
+      g.addEventListener("click", () => toggleDateFilter(g.getAttribute("data-date")));
     });
   }
 
@@ -487,7 +585,7 @@
     $("calMonthTitle").textContent = `${y}年${m + 1}月`;
 
     const firstDay = new Date(y, m, 1);
-    const startOffset = (firstDay.getDay() + 6) % 7; // Monday = 0
+    const startOffset = (firstDay.getDay() + 6) % 7;
     const daysInMonth = new Date(y, m + 1, 0).getDate();
     const byDate = groupHoursByDate(state.entries);
     const today = todayISO();
@@ -531,18 +629,15 @@
     grid.querySelectorAll(".cal-cell[data-date]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const dt = btn.getAttribute("data-date");
-        $("inputDate").value = dt;
+        $("inputStartDate").value = dt;
+        $("inputEndDate").value = dt;
         toggleDateFilter(dt);
       });
     });
   }
 
   function toggleDateFilter(dateISO) {
-    if (state.selectedDate === dateISO) {
-      state.selectedDate = null;
-    } else {
-      state.selectedDate = dateISO;
-    }
+    state.selectedDate = state.selectedDate === dateISO ? null : dateISO;
     updateDateFilterBadge();
     renderTrendChart();
     renderCalendar();
@@ -568,63 +663,75 @@
       tbody.innerHTML = "";
       empty.classList.remove("hidden");
       if (state.entries.length > 0) {
-        $("emptyTitle").textContent = "没有符合筛选条件的记录";
-        $("emptyDesc").textContent = "可以尝试切换时间范围、清除日期筛选或清空搜索关键词。";
+        $("emptyTitle").textContent = "当前筛选范围没有匹配记录";
+        $("emptyDesc").textContent = "可切换「全部 / 本月」范围、切换导出月份或清空搜索词。";
       } else {
         $("emptyTitle").textContent = "还没有工数记录";
-        $("emptyDesc").textContent = "在上方输入日期、工数时长与作业内容，记录将自动保存为通用 CSV 文件。";
+        $("emptyDesc").textContent = "在上方快速登记工数，系统将按自然月自动保存为标准 10 列 CSV 文件。";
       }
     } else {
       empty.classList.add("hidden");
-      const dayCounts = new Map();
-      const dayTotals = new Map();
-      for (const r of rows) {
-        dayCounts.set(r.date, (dayCounts.get(r.date) || 0) + 1);
-        dayTotals.set(r.date, Math.round(((dayTotals.get(r.date) || 0) + Number(r.hours || 0)) * 100) / 100);
-      }
-      const seenDates = new Set();
-
       tbody.innerHTML = rows
         .map((e) => {
-          const d = parseISODate(e.date);
-          const dayIdx = d.getDay();
-          const weekday = Number.isNaN(dayIdx) ? "" : WEEKDAYS[dayIdx];
-          const isWeekend = dayIdx === 0 || dayIdx === 6;
-          const isFirstOfMultiDay = !seenDates.has(e.date) && (dayCounts.get(e.date) || 0) > 1;
-          seenDates.add(e.date);
-          const daySumBadge = isFirstOfMultiDay
-            ? `<span class="day-total-tag mono" title="当日合计">共 ${formatHours(dayTotals.get(e.date))}h</span>`
-            : "";
+          const idAttr = escapeHtml(e.id);
+          const monthAttr = escapeHtml(e.month);
+          const idxAttr = escapeHtml(String(e.row_index));
 
           return `
-            <tr data-id="${e.id}">
-              <td class="col-date">
-                <div class="date-cell">
-                  <span class="date-main mono">${escapeHtml(e.date)}</span>
-                  ${weekday ? `<span class="weekday-tag ${isWeekend ? "weekend" : ""}">${weekday}</span>` : ""}
-                  ${daySumBadge}
+            <tr data-id="${idAttr}" data-month="${monthAttr}" data-row-index="${idxAttr}">
+              <td class="col-mgmt">
+                <input class="cell-input cell-input-center mono" type="text" data-field="mgmt_no" value="${escapeHtml(e.mgmt_no)}" aria-label="管理項番" />
+              </td>
+              <td class="col-extcase">
+                <input class="cell-input cell-input-center mono" type="text" data-field="ext_case_no" value="${escapeHtml(e.ext_case_no || "-")}" aria-label="外部案件番号" />
+              </td>
+              <td class="col-redmine">
+                <input class="cell-input cell-input-redmine mono" type="text" data-field="redmine" value="${escapeHtml(e.redmine)}" aria-label="REDMINE" />
+              </td>
+              <td class="col-assignee">
+                <div class="cell-combo">
+                  <input class="cell-input" type="text" data-field="assignee" value="${escapeHtml(e.assignee)}" placeholder="担当者" />
+                  <button type="button" class="cell-combo-toggle" data-cell-assignee-toggle title="展开 担当者 列表" aria-label="展开 担当者 列表">
+                    <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M4 6.5 8 10.5l4-4" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                  </button>
                 </div>
               </td>
-              <td class="col-hours">
-                <span class="hours-pill mono">${escapeHtml(formatHours(e.hours))} 小时</span>
+              <td class="col-handler">
+                <input class="cell-input" type="text" data-field="handler" value="${escapeHtml(e.handler)}" placeholder="対応者" />
               </td>
-              <td class="col-content">
-                <div class="content-cell">${escapeHtml(e.content)}</div>
+              <td class="col-sdate">
+                <input class="cell-input mono" type="date" data-field="start_date" value="${escapeHtml(e.start_date)}" />
+              </td>
+              <td class="col-edate">
+                <input class="cell-input mono" type="date" data-field="end_date" value="${escapeHtml(e.end_date)}" />
+              </td>
+              <td class="col-item">
+                <select class="cell-input cell-select" data-field="work_item" aria-label="作業項目">
+                  ${buildWorkItemSelectOptions(e.work_item)}
+                </select>
+              </td>
+              <td class="col-detail">
+                <input class="cell-input" type="text" data-field="content" value="${escapeHtml(e.content)}" title="${escapeHtml(e.content)}" />
+              </td>
+              <td class="col-hours">
+                <input class="cell-input cell-input-hours mono" type="text" inputmode="decimal" data-field="hours" value="${escapeHtml(formatHours(e.hours))}" />
               </td>
               <td class="col-actions">
                 <div class="row-actions">
-                  <button type="button" class="row-btn" data-action="clone" data-id="${e.id}" title="复用此条内容到快速登记">
+                  <button type="button" class="row-btn" data-action="clone" data-id="${idAttr}" title="复用此条内容到快速登记">
                     <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8">
                       <rect x="7" y="7" width="9" height="9" rx="2"/>
                       <path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/>
                     </svg>
                   </button>
-                  <button type="button" class="row-btn" data-action="edit" data-id="${e.id}" title="编辑记录">
+                  <button type="button" class="row-btn" data-action="edit" data-id="${idAttr}" title="弹窗编辑全部字段">
                     <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8">
                       <path d="M13.8 3.6a2 2 0 0 1 2.8 2.8L7.4 15.6l-3.8 1 1-3.8 9.2-9.2Z" stroke-linejoin="round"/>
                     </svg>
                   </button>
-                  <button type="button" class="row-btn danger" data-action="delete" data-id="${e.id}" title="删除记录">
+                  <button type="button" class="row-btn danger" data-action="delete" data-id="${idAttr}" title="删除记录">
                     <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8">
                       <path d="M4.5 6h11M8 6V4.5a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1V6m-6 0 .7 9.5a1.5 1.5 0 0 0 1.5 1.4h3.6a1.5 1.5 0 0 0 1.5-1.4L14 6" stroke-linecap="round" stroke-linejoin="round"/>
                     </svg>
@@ -639,21 +746,37 @@
 
     const total = rows.reduce((sum, e) => sum + Number(e.hours || 0), 0);
     $("tableSummary").textContent = `当前显示 ${rows.length} 条记录 · 合计 ${formatHours(total)} 小时`;
-    $("csvPathFoot").textContent = state.csvPath;
-    $("csvPathFoot").title = state.csvPath;
+    const activeMonth = state.exportMonth || currentMonthISO();
+    const footText = `${state.dataDir}\\worklogs_${activeMonth}.csv`;
+    $("csvPathFoot").textContent = footText;
+    $("csvPathFoot").title = footText;
   }
 
-  function renderRecentDatalist() {
-    const seen = new Set();
-    const recent = [];
-    for (let i = state.entries.length - 1; i >= 0 && recent.length < 20; i--) {
+  function renderDatalists() {
+    // Sync strict <select> options for 作業項目 in Composer & Edit Modal
+    const composerSel = $("inputWorkItem");
+    const prevComposerVal = composerSel.value;
+    composerSel.innerHTML = buildWorkItemSelectOptions(prevComposerVal);
+    if (!getWorkItemOptions().includes(prevComposerVal)) {
+      composerSel.value = "";
+    }
+
+    const editSel = $("editWorkItem");
+    if (editSel) {
+      const prevEditVal = editSel.value;
+      editSel.innerHTML = buildWorkItemSelectOptions(prevEditVal);
+    }
+
+    const seenTasks = new Set();
+    const recentTasks = [];
+    for (let i = state.entries.length - 1; i >= 0; i--) {
       const c = state.entries[i].content;
-      if (c && !seen.has(c)) {
-        seen.add(c);
-        recent.push(c);
+      if (c && !seenTasks.has(c) && recentTasks.length < 25) {
+        seenTasks.add(c);
+        recentTasks.push(c);
       }
     }
-    $("recentTasksList").innerHTML = recent
+    $("recentTasksList").innerHTML = recentTasks
       .map((c) => `<option value="${escapeHtml(c)}"></option>`)
       .join("");
   }
@@ -664,20 +787,58 @@
     $("startupToggleDrawer").checked = enabled;
     $("startupPathText").textContent = state.startup.shortcut_path || "-";
     $("startupPathText").title = state.startup.shortcut_path || "";
-    $("dataCsvPathText").textContent = state.csvPath || "-";
-    $("dataCsvPathText").title = state.csvPath || "";
+    $("dataCsvPathText").textContent = state.dataDir || "-";
+    $("dataCsvPathText").title = state.dataDir || "";
     $("dailyGoalInput").value = state.settings.daily_goal || 8;
+
+    const handler = state.settings.handler || "";
+    $("handlerQuickLabel").textContent = handler || "未设置（点此设定）";
+    if (document.activeElement !== $("handlerInput")) {
+      $("handlerInput").value = handler;
+    }
+
+    const assigneeList = getAssigneeOptions();
+    const cloud = $("assigneeTagCloud");
+    if (assigneeList.length === 0) {
+      cloud.innerHTML = `<span class="muted-text">暂未预设 担当者，上方输入姓名即可添加</span>`;
+    } else {
+      cloud.innerHTML = assigneeList
+        .map(
+          (name) => `
+          <span class="member-tag">
+            <span>${escapeHtml(name)}</span>
+            <button type="button" data-remove-assignee="${escapeHtml(name)}" title="移除 ${escapeHtml(name)}">&times;</button>
+          </span>`
+        )
+        .join("");
+    }
+
+    const workItemList = getWorkItemOptions();
+    const wiCloud = $("workItemTagCloud");
+    if (workItemList.length === 0) {
+      wiCloud.innerHTML = `<span class="muted-text">暂未预设作業項目，上方输入名称即可添加</span>`;
+    } else {
+      wiCloud.innerHTML = workItemList
+        .map(
+          (item) => `
+          <span class="member-tag member-tag-blue">
+            <span>${escapeHtml(item)}</span>
+            <button type="button" data-remove-work-item="${escapeHtml(item)}" title="移除 ${escapeHtml(item)}">&times;</button>
+          </span>`
+        )
+        .join("");
+    }
+
     const startupMode = state.settings.startup_mode === "widget" ? "widget" : "main";
     $("startupModeGroup")
       .querySelectorAll("[data-mode]")
       .forEach((btn) => btn.classList.toggle("active", btn.getAttribute("data-mode") === startupMode));
 
-    $("backupCountText").textContent = `${state.backups.length} 份`;
+    $("backupCountText").textContent = `${state.backups.length} 个月`;
     if (state.backups.length === 0) {
-      $("backupList").innerHTML = `<li class="backup-item"><span class="backup-meta">暂无快照备份</span></li>`;
+      $("backupList").innerHTML = `<li class="backup-item"><span class="backup-meta">暂无月度备份文件</span></li>`;
     } else {
       $("backupList").innerHTML = state.backups
-        .slice(0, 12)
         .map(
           (b) => `
           <li class="backup-item">
@@ -687,71 +848,6 @@
         )
         .join("");
     }
-  }
-
-  // ---------- Timer ----------
-  function formatStopwatch(ms) {
-    const totalSec = Math.floor(ms / 1000);
-    const hh = Math.floor(totalSec / 3600);
-    const mm = Math.floor((totalSec % 3600) / 60);
-    const ss = totalSec % 60;
-    return `${pad2(hh)}:${pad2(mm)}:${pad2(ss)}`;
-  }
-
-  function getElapsedMs() {
-    return timer.accumulatedMs + (timer.running ? Date.now() - timer.startedAt : 0);
-  }
-
-  function tickTimer() {
-    $("timerDisplay").textContent = formatStopwatch(getElapsedMs());
-    if (timer.running) {
-      timer.rafId = requestAnimationFrame(tickTimer);
-    }
-  }
-
-  function updateTimerButtons() {
-    const elapsed = getElapsedMs();
-    $("timerPill").classList.toggle("running", timer.running);
-    $("timerToggleBtn").textContent = timer.running ? "暂停" : elapsed > 0 ? "继续" : "开始";
-    $("timerApplyBtn").classList.toggle("hidden", elapsed < 60_000 && !timer.running && elapsed === 0);
-    $("timerResetBtn").classList.toggle("hidden", elapsed === 0 && !timer.running);
-    if (elapsed > 0) {
-      $("timerApplyBtn").classList.remove("hidden");
-      $("timerResetBtn").classList.remove("hidden");
-    }
-  }
-
-  function initTimer() {
-    $("timerToggleBtn").addEventListener("click", () => {
-      if (timer.running) {
-        timer.accumulatedMs += Date.now() - timer.startedAt;
-        timer.running = false;
-        if (timer.rafId) cancelAnimationFrame(timer.rafId);
-      } else {
-        timer.startedAt = Date.now();
-        timer.running = true;
-        tickTimer();
-      }
-      updateTimerButtons();
-    });
-
-    $("timerApplyBtn").addEventListener("click", () => {
-      const ms = getElapsedMs();
-      const rawHours = ms / 3_600_000;
-      // Round up to nearest 0.25h minimum 0.25h, or 2 decimals if precise
-      const snapped = Math.max(0.25, Math.round(rawHours * 4) / 4);
-      $("inputHours").value = formatHours(snapped);
-      $("inputContent").focus();
-      showToast(`已填入计时时长：${formatHours(snapped)} 小时`, "success");
-    });
-
-    $("timerResetBtn").addEventListener("click", () => {
-      timer.running = false;
-      timer.accumulatedMs = 0;
-      if (timer.rafId) cancelAnimationFrame(timer.rafId);
-      $("timerDisplay").textContent = "00:00:00";
-      updateTimerButtons();
-    });
   }
 
   // ---------- Actions ----------
@@ -770,13 +866,175 @@
     }
   }
 
+  async function saveHandler() {
+    const val = $("handlerInput").value.trim();
+    try {
+      const res = await api("/api/settings", {
+        method: "POST",
+        body: JSON.stringify({ handler: val }),
+      });
+      state.settings = res.settings;
+      renderSettingsUI();
+      showToast(val ? `対応者已设为：${val}` : "已清空対応者", "success");
+    } catch (err) {
+      showToast(err.message || "保存失败", "error");
+    }
+  }
+
+  async function addAssignee() {
+    const raw = $("newAssigneeInput").value.trim();
+    if (!raw) return;
+    const current = [...getAssigneeOptions()];
+    if (current.includes(raw)) {
+      showToast(`${raw} 已在列表中`);
+      $("newAssigneeInput").value = "";
+      return;
+    }
+    current.push(raw);
+    try {
+      const res = await api("/api/settings", {
+        method: "POST",
+        body: JSON.stringify({ assignees: current }),
+      });
+      state.settings = res.settings;
+      $("newAssigneeInput").value = "";
+      renderDatalists();
+      renderSettingsUI();
+      showToast(`已添加 担当者：${raw}`, "success");
+    } catch (err) {
+      showToast(err.message || "添加失败", "error");
+    }
+  }
+
+  async function removeAssignee(name) {
+    const current = getAssigneeOptions().filter((n) => n !== name);
+    try {
+      const res = await api("/api/settings", {
+        method: "POST",
+        body: JSON.stringify({ assignees: current }),
+      });
+      state.settings = res.settings;
+      renderDatalists();
+      renderSettingsUI();
+      showToast(`已移除 担当者：${name}`);
+    } catch (err) {
+      showToast(err.message || "移除失败", "error");
+    }
+  }
+
+  async function addWorkItem() {
+    const raw = $("newWorkItemInput").value.trim();
+    if (!raw) return;
+    const current = [...getWorkItemOptions()];
+    if (current.includes(raw)) {
+      showToast(`${raw} 已在列表中`);
+      $("newWorkItemInput").value = "";
+      return;
+    }
+    current.push(raw);
+    try {
+      const res = await api("/api/settings", {
+        method: "POST",
+        body: JSON.stringify({ work_items: current }),
+      });
+      state.settings = res.settings;
+      $("newWorkItemInput").value = "";
+      renderDatalists();
+      renderTable();
+      renderSettingsUI();
+      showToast(`已添加作業項目：${raw}`, "success");
+    } catch (err) {
+      showToast(err.message || "添加失败", "error");
+    }
+  }
+
+  async function removeWorkItem(label) {
+    const current = getWorkItemOptions().filter((n) => n !== label);
+    try {
+      const res = await api("/api/settings", {
+        method: "POST",
+        body: JSON.stringify({ work_items: current }),
+      });
+      state.settings = res.settings;
+      renderDatalists();
+      renderTable();
+      renderSettingsUI();
+      showToast(`已移除作業項目：${label}`);
+    } catch (err) {
+      showToast(err.message || "移除失败", "error");
+    }
+  }
+
+  async function commitInlineCellEdit(inputEl) {
+    const tr = inputEl.closest("tr");
+    if (!tr) return;
+    const entryId = tr.getAttribute("data-id");
+    const month = tr.getAttribute("data-month");
+    const rowIndex = Number(tr.getAttribute("data-row-index"));
+    const field = inputEl.getAttribute("data-field");
+    const entry = state.entries.find((e) => e.id === entryId);
+    if (!entry) return;
+
+    let newVal = inputEl.value;
+    if (field === "hours") {
+      const parsed = parseHoursInput(newVal);
+      if (parsed === null) {
+        showToast("工数必须在 0.01 ~ 24 小时之间", "error");
+        inputEl.value = formatHours(entry.hours);
+        return;
+      }
+      if (parsed === Number(entry.hours)) {
+        inputEl.value = formatHours(parsed);
+        return;
+      }
+      newVal = parsed;
+    } else if (field === "content") {
+      newVal = newVal.trim();
+      if (!newVal) {
+        showToast("作業内容詳細不能为空", "error");
+        inputEl.value = entry.content;
+        return;
+      }
+      if (newVal === entry.content) return;
+    } else {
+      newVal = newVal.trim();
+      const oldVal = String(entry[field] ?? "");
+      if (newVal === oldVal) return;
+    }
+
+    const patch = { [field]: newVal };
+    try {
+      const res = await api(`/api/entries/${encodeURIComponent(month)}/${rowIndex}`, {
+        method: "PUT",
+        body: JSON.stringify(patch),
+      });
+      state.entries = res.entries;
+      state.months = res.months || state.months;
+      state.backups = res.backups || state.backups;
+      renderAll();
+      showToast("已保存修改", "success");
+    } catch (err) {
+      showToast(err.message || "保存失败", "error");
+      renderTable();
+    }
+  }
+
   function openEditModal(entryId) {
     const entry = state.entries.find((e) => e.id === entryId);
     if (!entry) return;
-    $("editId").value = String(entry.id);
-    $("editDate").value = entry.date;
+    $("editMonth").value = entry.month;
+    $("editRowIndex").value = String(entry.row_index);
+    $("editMgmtNo").value = entry.mgmt_no || "";
+    $("editExtCaseNo").value = entry.ext_case_no || "-";
+    $("editRedmine").value = entry.redmine || "";
+    $("editAssignee").value = entry.assignee || "";
+    $("editHandler").value = entry.handler || "";
+    $("editWorkItem").innerHTML = buildWorkItemSelectOptions(entry.work_item || "");
+    $("editWorkItem").value = entry.work_item || "";
+    $("editStartDate").value = entry.start_date || entry.date;
+    $("editEndDate").value = entry.end_date || entry.start_date || entry.date;
     $("editHours").value = formatHours(entry.hours);
-    $("editContent").value = entry.content;
+    $("editContent").value = entry.content || "";
     $("editModalBackdrop").classList.remove("hidden");
     $("editContent").focus();
   }
@@ -787,14 +1045,30 @@
 
   // ---------- Event Binding ----------
   function bindEvents() {
-    $("inputDate").value = todayISO();
+    const today = todayISO();
+    $("inputStartDate").value = today;
+    $("inputEndDate").value = today;
+    state.exportMonth = currentMonthISO();
+    $("exportMonthInput").value = state.exportMonth;
+
+    // Keep end date synced when start date moves forward or matched previously
+    $("inputStartDate").addEventListener("change", () => {
+      const s = $("inputStartDate").value;
+      if (!$("inputEndDate").value || $("inputEndDate").value < s) {
+        $("inputEndDate").value = s;
+      }
+    });
 
     $("setTodayBtn").addEventListener("click", () => {
-      $("inputDate").value = todayISO();
+      const t = todayISO();
+      $("inputStartDate").value = t;
+      $("inputEndDate").value = t;
     });
 
     $("setYesterdayBtn").addEventListener("click", () => {
-      $("inputDate").value = offsetDateISO(-1);
+      const y = offsetDateISO(-1);
+      $("inputStartDate").value = y;
+      $("inputEndDate").value = y;
     });
 
     function updateHoursPreview() {
@@ -818,7 +1092,19 @@
       }
     }
 
+    function updateRedminePreview() {
+      const rm = extractRedmine($("inputContent").value);
+      const badge = $("redminePreviewBadge");
+      if (rm) {
+        badge.textContent = `REDMINE: ${rm}`;
+        badge.classList.remove("hidden");
+      } else {
+        badge.classList.add("hidden");
+      }
+    }
+
     $("inputHours").addEventListener("input", updateHoursPreview);
+    $("inputContent").addEventListener("input", updateRedminePreview);
 
     $("hoursDecBtn").addEventListener("click", () => {
       const cur = parseHoursInput($("inputHours").value) || 1;
@@ -846,10 +1132,13 @@
 
     $("entryForm").addEventListener("submit", async (ev) => {
       ev.preventDefault();
-      const date = $("inputDate").value;
+      const startDate = $("inputStartDate").value;
+      const endDate = $("inputEndDate").value || startDate;
+      const assignee = $("inputAssignee").value.trim();
+      const workItem = $("inputWorkItem").value.trim();
       const hours = parseHoursInput($("inputHours").value);
       const content = $("inputContent").value.trim();
-      if (!date || !content) return;
+      if (!startDate || !content) return;
       if (hours === null) {
         showToast("请输入有效的工数时长（0.01 ~ 24 小时，如 2 或 1.5）", "error");
         $("inputHours").focus();
@@ -861,15 +1150,25 @@
       try {
         const res = await api("/api/entries", {
           method: "POST",
-          body: JSON.stringify({ date, hours, content }),
+          body: JSON.stringify({
+            start_date: startDate,
+            end_date: endDate,
+            assignee,
+            work_item: workItem,
+            hours,
+            content,
+          }),
         });
         state.entries = res.entries;
+        state.months = res.months || state.months;
+        state.backups = res.backups || state.backups;
         $("inputHours").value = formatHours(hours);
         updateHoursPreview();
         $("inputContent").value = "";
+        updateRedminePreview();
         $("quickHoursChips").querySelectorAll(".chip").forEach((c) => c.classList.remove("active"));
         renderAll();
-        showToast(`已记录 ${formatHours(hours)} 小时工数`, "success");
+        showToast(`已记录 ${formatHours(hours)} 小时至 ${startDate.slice(0, 7)} 月度 CSV`, "success");
         $("inputContent").focus();
       } catch (err) {
         showToast(err.message || "保存失败", "error");
@@ -878,30 +1177,71 @@
       }
     });
 
-    // Table actions
+    // Inline table cell editing (change or Enter)
+    $("tableBody").addEventListener("change", (ev) => {
+      const inp = ev.target.closest(".cell-input");
+      if (inp) commitInlineCellEdit(inp);
+    });
+
+    $("tableBody").addEventListener("keydown", (ev) => {
+      const inp = ev.target.closest(".cell-input");
+      if (!inp) return;
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        inp.blur();
+      } else if (ev.key === "Escape") {
+        renderTable();
+      }
+    });
+
+    // Table row action buttons & inline Assignee combobox dropdown trigger
     $("tableBody").addEventListener("click", async (ev) => {
+      const assigneeToggle = ev.target.closest("[data-cell-assignee-toggle]");
+      if (assigneeToggle) {
+        ev.stopPropagation();
+        const inp = assigneeToggle.closest(".cell-combo")?.querySelector("input");
+        if (inp) {
+          if (activeComboInput === inp && !$("assigneeComboMenu").classList.contains("hidden")) {
+            closeAssigneeComboMenu();
+          } else {
+            inp.focus();
+            openAssigneeComboMenu(inp, { showAll: true });
+          }
+        }
+        return;
+      }
+
       const btn = ev.target.closest("[data-action]");
       if (!btn) return;
       const action = btn.getAttribute("data-action");
-      const id = Number(btn.getAttribute("data-id"));
+      const id = btn.getAttribute("data-id");
       const entry = state.entries.find((e) => e.id === id);
       if (!entry) return;
 
       if (action === "edit") {
         openEditModal(id);
       } else if (action === "clone") {
-        $("inputDate").value = todayISO();
+        const t = todayISO();
+        $("inputStartDate").value = t;
+        $("inputEndDate").value = t;
+        $("inputAssignee").value = entry.assignee || "";
+        $("inputWorkItem").value = entry.work_item || "";
         $("inputHours").value = formatHours(entry.hours);
-        $("inputContent").value = entry.content;
+        $("inputContent").value = entry.content || "";
+        updateRedminePreview();
         $("inputContent").focus();
         showToast("已复制到快速登记栏");
       } else if (action === "delete") {
-        if (!confirm(`确定删除这条工数记录吗？\n\n${entry.date} · ${formatHours(entry.hours)} 小时\n${entry.content}`)) {
+        if (!confirm(`确定删除这条工数记录吗？\n\n${entry.start_date} · ${formatHours(entry.hours)} 小时\n${entry.content}`)) {
           return;
         }
         try {
-          const res = await api(`/api/entries/${id}`, { method: "DELETE" });
+          const res = await api(`/api/entries/${encodeURIComponent(entry.month)}/${entry.row_index}`, {
+            method: "DELETE",
+          });
           state.entries = res.entries;
+          state.months = res.months || state.months;
+          state.backups = res.backups || state.backups;
           renderAll();
           showToast("已删除记录", "success");
         } catch (err) {
@@ -910,7 +1250,7 @@
       }
     });
 
-    // Edit Modal
+    // Full Edit Modal
     $("closeEditModalBtn").addEventListener("click", closeEditModal);
     $("cancelEditBtn").addEventListener("click", closeEditModal);
     $("editModalBackdrop").addEventListener("click", (ev) => {
@@ -918,8 +1258,8 @@
     });
     $("editForm").addEventListener("submit", async (ev) => {
       ev.preventDefault();
-      const id = Number($("editId").value);
-      const date = $("editDate").value;
+      const month = $("editMonth").value;
+      const rowIndex = Number($("editRowIndex").value);
       const hours = parseHoursInput($("editHours").value);
       const content = $("editContent").value.trim();
       if (hours === null) {
@@ -928,20 +1268,33 @@
         return;
       }
       try {
-        const res = await api(`/api/entries/${id}`, {
+        const res = await api(`/api/entries/${encodeURIComponent(month)}/${rowIndex}`, {
           method: "PUT",
-          body: JSON.stringify({ date, hours, content }),
+          body: JSON.stringify({
+            mgmt_no: $("editMgmtNo").value.trim(),
+            ext_case_no: $("editExtCaseNo").value.trim() || "-",
+            redmine: $("editRedmine").value.trim(),
+            assignee: $("editAssignee").value.trim(),
+            handler: $("editHandler").value.trim(),
+            work_item: $("editWorkItem").value.trim(),
+            start_date: $("editStartDate").value,
+            end_date: $("editEndDate").value || $("editStartDate").value,
+            hours,
+            content,
+          }),
         });
         state.entries = res.entries;
+        state.months = res.months || state.months;
+        state.backups = res.backups || state.backups;
         closeEditModal();
         renderAll();
-        showToast("修改已保存至本地 CSV", "success");
+        showToast("修改已保存至本地月度 CSV", "success");
       } catch (err) {
         showToast(err.message || "更新失败", "error");
       }
     });
 
-    // Range Tabs
+    // Range tabs & Month Export picker
     $("rangeTabs").addEventListener("click", (ev) => {
       const btn = ev.target.closest("[data-range]");
       if (!btn) return;
@@ -953,6 +1306,29 @@
       renderTrendChart();
       renderCalendar();
       renderTable();
+    });
+
+    $("exportMonthInput").addEventListener("change", (ev) => {
+      const val = ev.target.value;
+      if (val) {
+        state.exportMonth = val;
+        if (state.range === "month") renderTable();
+        else {
+          const footText = `${state.dataDir}\\worklogs_${val}.csv`;
+          $("csvPathFoot").textContent = footText;
+        }
+      }
+    });
+
+    $("exportCsvBtn").addEventListener("click", () => {
+      const month = $("exportMonthInput").value || currentMonthISO();
+      const link = document.createElement("a");
+      link.href = `/api/export/csv?month=${encodeURIComponent(month)}`;
+      link.download = `worklogs_${month}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      showToast(`正在导出 ${month} 标准 10 列 CSV`, "success");
     });
 
     $("clearDateFilterBtn").addEventListener("click", () => {
@@ -983,7 +1359,6 @@
       }
       renderCalendar();
     });
-
     $("calNextBtn").addEventListener("click", () => {
       state.calMonth += 1;
       if (state.calMonth > 11) {
@@ -992,7 +1367,6 @@
       }
       renderCalendar();
     });
-
     $("calTodayBtn").addEventListener("click", () => {
       const now = new Date();
       state.calYear = now.getFullYear();
@@ -1010,7 +1384,97 @@
       }
     });
 
-    // Startup mode toggle (main vs widget)
+    // People & Work Item settings (担当者, 作業項目 & 対応者)
+    $("saveHandlerBtn").addEventListener("click", saveHandler);
+    $("handlerInput").addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        saveHandler();
+      }
+    });
+    $("addAssigneeBtn").addEventListener("click", addAssignee);
+    $("newAssigneeInput").addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        addAssignee();
+      }
+    });
+    $("assigneeTagCloud").addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-remove-assignee]");
+      if (btn) removeAssignee(btn.getAttribute("data-remove-assignee"));
+    });
+
+    $("addWorkItemBtn").addEventListener("click", addWorkItem);
+    $("newWorkItemInput").addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        addWorkItem();
+      }
+    });
+    $("workItemTagCloud").addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-remove-work-item]");
+      if (btn) removeWorkItem(btn.getAttribute("data-remove-work-item"));
+    });
+
+    // Assignee Combobox dropdown toggles (Composer & Edit Modal)
+    document.querySelectorAll("[data-combo-target]").forEach((btn) => {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const targetId = btn.getAttribute("data-combo-target");
+        const inp = $(targetId);
+        if (!inp) return;
+        if (activeComboInput === inp && !$("assigneeComboMenu").classList.contains("hidden")) {
+          closeAssigneeComboMenu();
+        } else {
+          inp.focus();
+          openAssigneeComboMenu(inp, { showAll: true });
+        }
+      });
+    });
+
+    ["inputAssignee", "editAssignee"].forEach((id) => {
+      const inp = $(id);
+      if (!inp) return;
+      inp.addEventListener("input", () => openAssigneeComboMenu(inp, { showAll: false }));
+    });
+
+    $("tableBody").addEventListener("input", (ev) => {
+      const inp = ev.target.closest('input[data-field="assignee"]');
+      if (inp) openAssigneeComboMenu(inp, { showAll: false });
+    });
+
+    $("assigneeComboMenu").addEventListener("mousedown", (ev) => {
+      ev.preventDefault();
+    });
+
+    $("assigneeComboMenu").addEventListener("click", (ev) => {
+      const opt = ev.target.closest("[data-combo-val]");
+      if (!opt || !activeComboInput) return;
+      const val = opt.getAttribute("data-combo-val");
+      const target = activeComboInput;
+      target.value = val;
+      closeAssigneeComboMenu();
+      if (target.classList.contains("cell-input")) {
+        commitInlineCellEdit(target);
+      } else {
+        target.focus();
+      }
+    });
+
+    document.addEventListener("click", (ev) => {
+      if (
+        !ev.target.closest("#assigneeComboMenu") &&
+        !ev.target.closest(".combobox") &&
+        !ev.target.closest(".cell-combo")
+      ) {
+        closeAssigneeComboMenu();
+      }
+    });
+
+    window.addEventListener("resize", closeAssigneeComboMenu);
+    window.addEventListener("scroll", closeAssigneeComboMenu, true);
+
+    // Startup mode & toggles
     $("startupModeGroup").addEventListener("click", async (ev) => {
       const btn = ev.target.closest("[data-mode]");
       if (!btn) return;
@@ -1031,7 +1495,6 @@
       }
     });
 
-    // Startup toggles
     $("startupToggleTop").addEventListener("change", (ev) => handleToggleStartup(ev.target.checked));
     $("startupToggleDrawer").addEventListener("change", (ev) => handleToggleStartup(ev.target.checked));
 
@@ -1045,7 +1508,7 @@
       } catch (_) {}
     });
 
-    // Daily goal change
+    // Daily goal
     $("dailyGoalInput").addEventListener("change", async (ev) => {
       const val = Number(ev.target.value);
       if (!(val >= 0.5 && val <= 24)) return;
@@ -1072,6 +1535,7 @@
     const closeDrawer = () => $("settingsBackdrop").classList.add("hidden");
 
     $("openSettingsBtn").addEventListener("click", openDrawer);
+    $("handlerBannerBtn").addEventListener("click", openDrawer);
     $("closeSettingsBtn").addEventListener("click", closeDrawer);
     $("settingsBackdrop").addEventListener("click", (ev) => {
       if (ev.target === $("settingsBackdrop")) closeDrawer();
@@ -1079,7 +1543,11 @@
 
     // Native Explorer / Excel actions
     const openDataDir = () => api("/api/open-data-dir", { method: "POST" }).catch((e) => showToast(e.message, "error"));
-    const openCsv = () => api("/api/open-csv", { method: "POST" }).catch((e) => showToast(e.message, "error"));
+    const openCsv = () =>
+      api("/api/open-csv", {
+        method: "POST",
+        body: JSON.stringify({ month: $("exportMonthInput").value || currentMonthISO() }),
+      }).catch((e) => showToast(e.message, "error"));
 
     $("openDataDirBtn").addEventListener("click", openDataDir);
     $("drawerOpenDataBtn").addEventListener("click", openDataDir);
@@ -1092,25 +1560,25 @@
 
     $("createBackupBtn").addEventListener("click", async () => {
       try {
-        const res = await api("/api/backup", { method: "POST" });
+        const res = await api("/api/backup", { method: "POST", body: JSON.stringify({}) });
         state.backups = res.backups || [];
         renderSettingsUI();
-        showToast("已创建本地 CSV 快照备份", "success");
+        showToast("已更新全部月度 CSV 备份", "success");
       } catch (err) {
         showToast(err.message || "备份失败", "error");
       }
     });
 
-    // Escape closes modal/drawer
     document.addEventListener("keydown", (ev) => {
       if (ev.key === "Escape") {
+        closeAssigneeComboMenu();
         closeEditModal();
         closeDrawer();
       }
     });
   }
 
-  // ---------- Lifecycle SSE ----------
+  // ---------- Lifecycle SSE & Taskbar Registration ----------
   function connectLifecycleStream() {
     if (window.location.search.includes("nosse=1")) return;
     try {
@@ -1118,18 +1586,19 @@
       es.addEventListener("changed", () => {
         loadState(true);
       });
-      es.onerror = () => {
-        // Automatic browser reconnect; if server stopped, nothing noisy happens.
-      };
     } catch (_) {}
   }
 
-  // ---------- Bootstrap ----------
+  function registerMainTaskbarIcon() {
+    if (window.location.search.includes("nosse=1")) return;
+    api("/api/main/window", { method: "POST", body: JSON.stringify({}) }).catch(() => {});
+  }
+
   function init() {
-    initTimer();
     bindEvents();
     connectLifecycleStream();
     loadState(true);
+    registerMainTaskbarIcon();
   }
 
   init();

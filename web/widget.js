@@ -8,14 +8,11 @@
       daily_goal: 8.0,
       widget_pinned: true,
       widget_compact: false,
+      assignees: [],
+      work_items: [],
+      handler: "",
+      last_assignee: "",
     },
-  };
-
-  const timer = {
-    running: false,
-    startedAt: 0,
-    accumulatedMs: 0,
-    rafId: null,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -41,6 +38,16 @@
   function formatHours(val) {
     const n = Math.round((Number(val) || 0) * 100) / 100;
     return String(n);
+  }
+
+  function extractRedmine(text) {
+    const matches = [];
+    const re = /(#\d{5})\d*/g;
+    let m;
+    while ((m = re.exec(String(text || ""))) !== null) {
+      if (!matches.includes(m[1])) matches.push(m[1]);
+    }
+    return matches.join(" ");
   }
 
   const CN_DIGITS = {
@@ -123,7 +130,7 @@
   }
 
   function escapeHtml(text) {
-    return String(text)
+    return String(text ?? "")
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
@@ -158,7 +165,7 @@
   function render() {
     const today = todayISO();
     const goal = Number(state.settings.daily_goal || 8);
-    const todayEntries = state.entries.filter((e) => e.date === today);
+    const todayEntries = state.entries.filter((e) => (e.start_date || e.date) === today);
     const todayHours = todayEntries.reduce((s, e) => s + Number(e.hours || 0), 0);
     const pct = goal > 0 ? Math.min(100, Math.round((todayHours / goal) * 100)) : 0;
 
@@ -166,7 +173,6 @@
     $("wGoalText").textContent = `/ ${formatHours(goal)}h`;
     $("wProgressFill").style.width = `${pct}%`;
 
-    // Pin & compact UI state
     const pinned = Boolean(state.settings.widget_pinned);
     const compact = Boolean(state.settings.widget_compact);
     $("wPinBtn").classList.toggle("active", pinned);
@@ -174,6 +180,20 @@
     $("wPinStatus").textContent = pinned ? "置顶悬浮中" : "普通窗口";
     $("wPinStatus").classList.toggle("unpinned", !pinned);
     $("widgetShell").classList.toggle("compact", compact);
+
+    // Sync 作業項目 strict dropdown from settings.work_items
+    const wiSelect = $("wWorkItem");
+    const prevWi = wiSelect.value;
+    const wiOptions = Array.isArray(state.settings.work_items) ? state.settings.work_items : [];
+    wiSelect.innerHTML = [
+      `<option value="">作業項目</option>`,
+      ...wiOptions.map((item) => `<option value="${escapeHtml(item)}">${escapeHtml(item)}</option>`),
+    ].join("");
+    wiSelect.value = wiOptions.includes(prevWi) ? prevWi : "";
+
+    // Handler label
+    const handler = state.settings.handler || "";
+    $("wHandlerPill").textContent = handler ? `対応者: ${handler}` : "";
 
     // Recent autocomplete datalist
     const seen = new Set();
@@ -193,20 +213,33 @@
     $("wRecentTitle").textContent = `今日已记录 (${todayEntries.length} 条)`;
     const ul = $("wRecentListUl");
     if (todayEntries.length === 0) {
-      ul.innerHTML = `<li class="w-empty">今天还没有记录，输入内容按回车即可快速追加</li>`;
+      ul.innerHTML = `<li class="w-empty">今天还没有记录，选择 担当者 与内容按回车快速追加</li>`;
     } else {
       ul.innerHTML = todayEntries
         .slice()
         .reverse()
         .slice(0, 6)
-        .map(
-          (e) => `
-          <li class="w-item" data-id="${e.id}">
-            <span class="w-item-hours mono">${escapeHtml(formatHours(e.hours))}h</span>
-            <span class="w-item-text" data-reuse="${e.id}" title="${escapeHtml(e.content)}（点击复用）">${escapeHtml(e.content)}</span>
-            <button type="button" class="w-item-del" data-del="${e.id}" title="删除">&times;</button>
-          </li>`
-        )
+        .map((e) => {
+          const idAttr = escapeHtml(e.id);
+          const assigneeTag = e.assignee
+            ? `<span class="w-item-assignee" title="担当者: ${escapeHtml(e.assignee)}">${escapeHtml(e.assignee)}</span>`
+            : "";
+          const wiTag = e.work_item
+            ? `<span class="w-item-wi" title="作業項目: ${escapeHtml(e.work_item)}">${escapeHtml(e.work_item)}</span>`
+            : "";
+          const rmTag = e.redmine
+            ? `<span class="w-item-rm mono">${escapeHtml(e.redmine)}</span>`
+            : "";
+          return `
+            <li class="w-item" data-id="${idAttr}">
+              <span class="w-item-hours mono">${escapeHtml(formatHours(e.hours))}h</span>
+              ${assigneeTag}
+              ${wiTag}
+              ${rmTag}
+              <span class="w-item-text" data-reuse="${idAttr}" title="${escapeHtml(e.content)}（点击复用）">${escapeHtml(e.content)}</span>
+              <button type="button" class="w-item-del" data-del="${idAttr}" title="删除">&times;</button>
+            </li>`;
+        })
         .join("");
     }
   }
@@ -216,6 +249,9 @@
       const data = await api("/api/state");
       state.entries = data.entries || [];
       state.settings = { ...state.settings, ...(data.settings || {}) };
+      if (!$("wAssignee").value && state.settings.last_assignee) {
+        $("wAssignee").value = state.settings.last_assignee;
+      }
       applyTheme(state.settings.theme);
       render();
       if (applyWin && !window.location.search.includes("nosse=1")) {
@@ -232,67 +268,93 @@
     }
   }
 
-  // ---------- Mini Timer ----------
-  function getElapsedMs() {
-    return timer.accumulatedMs + (timer.running ? Date.now() - timer.startedAt : 0);
+  function updateRedmineHint() {
+    const rm = extractRedmine($("wContent").value);
+    const el = $("wRedmineHint");
+    if (rm) {
+      el.textContent = rm;
+      el.classList.remove("hidden");
+    } else {
+      el.classList.add("hidden");
+    }
   }
 
-  function formatMiniClock(ms) {
-    const sec = Math.floor(ms / 1000);
-    const hh = Math.floor(sec / 3600);
-    const mm = Math.floor((sec % 3600) / 60);
-    const ss = sec % 60;
-    return hh > 0 ? `${hh}:${pad2(mm)}:${pad2(ss)}` : `${pad2(mm)}:${pad2(ss)}`;
+  function closeAssigneeMenu() {
+    $("wAssigneeMenu").classList.add("hidden");
   }
 
-  function tick() {
-    $("wTimerText").textContent = formatMiniClock(getElapsedMs());
-    if (timer.running) timer.rafId = requestAnimationFrame(tick);
-  }
+  function openAssigneeMenu({ showAll = true } = {}) {
+    const inp = $("wAssignee");
+    const menu = $("wAssigneeMenu");
+    const options = Array.isArray(state.settings.assignees) ? state.settings.assignees : [];
+    const curVal = inp.value.trim();
+    const q = showAll ? "" : curVal.toLowerCase();
+    const filtered = q ? options.filter((o) => o.toLowerCase().includes(q)) : options;
 
-  function initTimer() {
-    const btn = $("wTimerBtn");
-    const fillBtn = $("wFillTimerBtn");
+    if (options.length === 0) {
+      menu.innerHTML = `<div class="w-combo-empty">可在主界面「设置」预设 担当者，或直接手动输入</div>`;
+    } else if (filtered.length === 0) {
+      menu.innerHTML = `<div class="w-combo-empty">无匹配项，可直接手动输入</div>`;
+    } else {
+      menu.innerHTML = filtered
+        .map((name) => {
+          const isSel = name === curVal;
+          return `
+            <button type="button" class="w-combo-opt ${isSel ? "selected" : ""}" data-w-assignee="${escapeHtml(name)}">
+              <span>${escapeHtml(name)}</span>
+              ${isSel ? "<span>✓</span>" : ""}
+            </button>`;
+        })
+        .join("");
+    }
 
-    btn.addEventListener("click", () => {
-      if (timer.running) {
-        timer.accumulatedMs += Date.now() - timer.startedAt;
-        timer.running = false;
-        if (timer.rafId) cancelAnimationFrame(timer.rafId);
-      } else {
-        timer.startedAt = Date.now();
-        timer.running = true;
-        tick();
-      }
-      const elapsed = getElapsedMs();
-      btn.classList.toggle("running", timer.running);
-      fillBtn.classList.toggle("hidden", elapsed === 0);
-      if (elapsed === 0) $("wTimerText").textContent = "计时";
-    });
+    const rect = inp.getBoundingClientRect();
+    const width = Math.max(rect.width, 136);
+    const spaceBelow = window.innerHeight - rect.bottom - 8;
+    const estH = Math.min(170, Math.max(44, filtered.length * 32 + 10));
+    const top = spaceBelow >= estH ? rect.bottom + 4 : Math.max(6, rect.top - estH - 4);
+    const left = Math.min(window.innerWidth - width - 6, Math.max(6, rect.left));
 
-    btn.addEventListener("contextmenu", (ev) => {
-      ev.preventDefault();
-      timer.running = false;
-      timer.accumulatedMs = 0;
-      if (timer.rafId) cancelAnimationFrame(timer.rafId);
-      btn.classList.remove("running");
-      $("wTimerText").textContent = "计时";
-      fillBtn.classList.add("hidden");
-      showToast("计时器已重置");
-    });
-
-    fillBtn.addEventListener("click", () => {
-      const rawH = getElapsedMs() / 3_600_000;
-      const snapped = Math.max(0.25, Math.round(rawH * 4) / 4);
-      $("wHours").value = formatHours(snapped);
-      $("wContent").focus();
-      showToast(`已填入 ${formatHours(snapped)} 小时`);
-    });
+    menu.style.width = `${width}px`;
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
+    menu.classList.remove("hidden");
   }
 
   // ---------- Events ----------
   function bindEvents() {
     $("wDate").value = todayISO();
+
+    $("wAssigneeToggleBtn").addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (!$("wAssigneeMenu").classList.contains("hidden")) {
+        closeAssigneeMenu();
+      } else {
+        $("wAssignee").focus();
+        openAssigneeMenu({ showAll: true });
+      }
+    });
+
+    $("wAssignee").addEventListener("input", () => openAssigneeMenu({ showAll: false }));
+
+    $("wAssigneeMenu").addEventListener("mousedown", (ev) => ev.preventDefault());
+    $("wAssigneeMenu").addEventListener("click", (ev) => {
+      const opt = ev.target.closest("[data-w-assignee]");
+      if (!opt) return;
+      $("wAssignee").value = opt.getAttribute("data-w-assignee");
+      closeAssigneeMenu();
+      $("wContent").focus();
+    });
+
+    document.addEventListener("click", (ev) => {
+      if (!ev.target.closest("#wAssigneeMenu") && !ev.target.closest(".w-assignee-wrap")) {
+        closeAssigneeMenu();
+      }
+    });
+
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") closeAssigneeMenu();
+    });
 
     $("wTodayBtn").addEventListener("click", () => {
       $("wDate").value = todayISO();
@@ -301,6 +363,8 @@
     $("wYesterdayBtn").addEventListener("click", () => {
       $("wDate").value = offsetDateISO(-1);
     });
+
+    $("wContent").addEventListener("input", updateRedmineHint);
 
     $("wQuickChips").addEventListener("click", (ev) => {
       const btn = ev.target.closest("[data-h]");
@@ -315,6 +379,8 @@
       ev.preventDefault();
       const date = $("wDate").value;
       const hours = parseHoursInput($("wHours").value);
+      const assignee = $("wAssignee").value.trim();
+      const workItem = $("wWorkItem").value;
       const content = $("wContent").value.trim();
       if (!date || !content) return;
       if (hours === null) {
@@ -328,11 +394,19 @@
       try {
         const res = await api("/api/entries", {
           method: "POST",
-          body: JSON.stringify({ date, hours, content }),
+          body: JSON.stringify({
+            start_date: date,
+            end_date: date,
+            assignee,
+            work_item: workItem,
+            hours,
+            content,
+          }),
         });
         state.entries = res.entries;
         $("wHours").value = formatHours(hours);
         $("wContent").value = "";
+        updateRedmineHint();
         $("wQuickChips").querySelectorAll("[data-h]").forEach((c) => c.classList.remove("active"));
         render();
         showToast(`已追加 ${formatHours(hours)} 小时`);
@@ -348,9 +422,13 @@
     $("wRecentListUl").addEventListener("click", async (ev) => {
       const delBtn = ev.target.closest("[data-del]");
       if (delBtn) {
-        const id = Number(delBtn.getAttribute("data-del"));
+        const id = delBtn.getAttribute("data-del");
+        const entry = state.entries.find((e) => e.id === id);
+        if (!entry) return;
         try {
-          const res = await api(`/api/entries/${id}`, { method: "DELETE" });
+          const res = await api(`/api/entries/${encodeURIComponent(entry.month)}/${entry.row_index}`, {
+            method: "DELETE",
+          });
           state.entries = res.entries;
           render();
           showToast("已删除该条记录");
@@ -362,11 +440,17 @@
 
       const reuseEl = ev.target.closest("[data-reuse]");
       if (reuseEl) {
-        const id = Number(reuseEl.getAttribute("data-reuse"));
+        const id = reuseEl.getAttribute("data-reuse");
         const entry = state.entries.find((e) => e.id === id);
         if (entry) {
           $("wHours").value = formatHours(entry.hours);
+          if (entry.assignee) $("wAssignee").value = entry.assignee;
+          if (entry.work_item) {
+            const wiOptions = Array.isArray(state.settings.work_items) ? state.settings.work_items : [];
+            if (wiOptions.includes(entry.work_item)) $("wWorkItem").value = entry.work_item;
+          }
           $("wContent").value = entry.content;
+          updateRedmineHint();
           $("wContent").focus();
           showToast("已填充到输入框");
         }
@@ -433,7 +517,6 @@
   }
 
   function init() {
-    initTimer();
     bindEvents();
     connectSSE();
     loadState(true);

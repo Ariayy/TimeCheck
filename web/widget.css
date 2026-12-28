@@ -19,11 +19,9 @@
   --accent-2: #2563eb;
   --accent-gradient: linear-gradient(135deg, #0d9488 0%, #2563eb 100%);
   --accent-soft: rgba(13, 148, 136, 0.12);
+  --accent-soft-2: rgba(37, 99, 235, 0.11);
   --accent-text: #0f766e;
 
-  --amber: #d97706;
-  --amber-soft: rgba(245, 158, 11, 0.16);
-  --emerald: #059669;
   --danger: #e11d48;
   --danger-soft: rgba(225, 29, 72, 0.12);
 
@@ -45,13 +43,11 @@
   --text-muted: #64748b;
 
   --accent: #14b8a6;
-  --accent-2: #3b82f6;
+  --accent-2: #60a5fa;
   --accent-soft: rgba(20, 184, 166, 0.18);
+  --accent-soft-2: rgba(59, 130, 246, 0.2);
   --accent-text: #2dd4bf;
 
-  --amber: #fbbf24;
-  --amber-soft: rgba(251, 191, 36, 0.18);
-  --emerald: #34d399;
   --danger: #fb7185;
   --danger-soft: rgba(251, 113, 133, 0.18);
 }
@@ -106,11 +102,11 @@ html, body {
 
 /* Header */
 .w-header {
-  padding: 9px 10px 8px;
+  padding: 9px 11px 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
   border-bottom: 1px solid var(--border);
   width: 100%;
 }
@@ -118,7 +114,7 @@ html, body {
 .w-today-meta {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
   flex: 1;
 }
@@ -141,7 +137,7 @@ html, body {
   gap: 3px;
   min-width: 0;
   flex: 1;
-  max-width: 112px;
+  max-width: 120px;
 }
 
 .w-progress-text {
@@ -153,18 +149,18 @@ html, body {
 }
 
 .w-today-label {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--text-secondary);
   font-weight: 600;
 }
 
 .w-progress-text strong {
-  font-size: 13.5px;
+  font-size: 14px;
   color: var(--text);
 }
 
 .w-goal-slash {
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--text-muted);
 }
 
@@ -186,58 +182,13 @@ html, body {
 .w-controls {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   flex-shrink: 0;
 }
 
-.w-timer-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 8px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--surface-subtle);
-  color: var(--text-secondary);
-  font-size: 11.5px;
-  font-weight: 600;
-  font-family: inherit;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.w-timer-btn:hover {
-  border-color: var(--border-strong);
-  color: var(--text);
-}
-
-.w-timer-btn.running {
-  background: var(--amber-soft);
-  border-color: rgba(217, 119, 6, 0.38);
-  color: var(--amber);
-}
-
-.w-timer-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--text-muted);
-}
-
-.w-timer-btn.running .w-timer-dot {
-  background: var(--amber);
-  animation: wPulse 1.2s ease-in-out infinite;
-}
-
-@keyframes wPulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.4; transform: scale(0.75); }
-}
-
 .w-icon-btn {
-  width: 26px;
-  height: 26px;
+  width: 27px;
+  height: 27px;
   border-radius: 7px;
   border: 1px solid var(--border);
   background: var(--surface-subtle);
@@ -268,10 +219,10 @@ html, body {
 
 /* Form */
 .w-form {
-  padding: 9px 10px 9px;
+  padding: 9px 11px 10px;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
   width: 100%;
 }
 
@@ -279,7 +230,7 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 7px;
   width: 100%;
 }
 
@@ -294,21 +245,23 @@ html, body {
 .w-date-group input[type="date"] {
   flex: 1;
   min-width: 0;
-  width: 112px;
+  width: 120px;
   height: 30px;
-  padding: 0 6px;
+  padding: 0 7px;
   border-radius: 8px;
   border: 1px solid var(--border-strong);
   background: var(--surface-subtle);
   color: var(--text);
-  font-size: 12px;
+  font-size: 12.2px;
   font-family: inherit;
   outline: none;
 }
 
 .w-date-group input[type="date"]:focus,
 .w-hours-wrap input:focus,
-.w-row-input input:focus {
+.w-assignee-wrap input:focus,
+.w-workitem-select:focus,
+.w-content-input:focus {
   border-color: var(--accent);
   background: var(--surface);
   box-shadow: 0 0 0 2.5px var(--accent-soft);
@@ -316,7 +269,7 @@ html, body {
 
 .w-mini-chip {
   height: 30px;
-  padding: 0 7px;
+  padding: 0 8px;
   border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--surface-subtle);
@@ -337,7 +290,7 @@ html, body {
 
 .w-hours-wrap {
   position: relative;
-  width: 86px;
+  width: 88px;
   flex-shrink: 0;
 }
 
@@ -398,35 +351,142 @@ html, body {
   color: #fff;
 }
 
-.w-chip-timer {
-  background: var(--amber-soft);
-  border-color: transparent;
-  color: var(--amber);
-  font-family: var(--font-sans);
-  font-weight: 600;
+.w-rm-hint {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft-2);
+  color: var(--accent-2);
 }
 
-.w-chip-timer:hover {
-  background: var(--amber);
-  color: #fff;
-}
-
+/* Input row: [担当者] [作業項目] [作业内容] [+ 追加] */
 .w-row-input {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
+  width: 100%;
 }
 
-.w-row-input input {
-  flex: 1;
-  min-width: 0;
+.w-assignee-wrap {
+  position: relative;
+  width: 100px;
+  flex-shrink: 0;
+}
+
+.w-assignee-wrap input {
+  width: 100%;
   height: 34px;
-  padding: 0 11px;
+  padding: 0 24px 0 8px;
   border-radius: 9px;
   border: 1px solid var(--border-strong);
   background: var(--surface-subtle);
   color: var(--text);
-  font-size: 13px;
+  font-size: 12.5px;
+  font-weight: 500;
+  font-family: inherit;
+  outline: none;
+  user-select: text;
+}
+
+.w-workitem-select {
+  width: 100px;
+  height: 34px;
+  padding: 0 6px;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-subtle);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-family: inherit;
+  outline: none;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.w-combo-toggle {
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color 0.14s, color 0.14s;
+}
+
+.w-combo-toggle:hover {
+  background: var(--surface-hover);
+  color: var(--accent-text);
+}
+
+.w-combo-menu {
+  position: fixed;
+  z-index: 90;
+  min-width: 132px;
+  max-height: 170px;
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  box-shadow: 0 14px 32px rgba(15, 23, 42, 0.22);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.w-combo-opt {
+  border: none;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  padding: 6px 9px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-family: inherit;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.w-combo-opt:hover {
+  background: var(--surface-hover);
+}
+
+.w-combo-opt.selected {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.w-combo-empty {
+  padding: 8px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.w-content-input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-subtle);
+  color: var(--text);
+  font-size: 12.8px;
   font-family: inherit;
   outline: none;
   user-select: text;
@@ -434,7 +494,7 @@ html, body {
 
 .w-submit-btn {
   height: 34px;
-  padding: 0 13px;
+  padding: 0 12px;
   border-radius: 9px;
   border: none;
   background: var(--accent-gradient);
@@ -469,7 +529,7 @@ html, body {
   flex: 1;
   border-top: 1px solid var(--border);
   background: var(--bg);
-  padding: 9px 12px 12px;
+  padding: 9px 11px 12px;
   display: flex;
   flex-direction: column;
   gap: 7px;
@@ -484,18 +544,24 @@ html, body {
 }
 
 .w-recent-title {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 700;
   color: var(--text-secondary);
 }
 
+.w-handler-pill {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
 .w-pin-badge {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
-  padding: 1px 7px;
+  padding: 2px 8px;
   border-radius: 999px;
   background: var(--accent-soft);
   color: var(--accent-text);
+  white-space: nowrap;
 }
 
 .w-pin-badge.unpinned {
@@ -515,7 +581,7 @@ html, body {
 .w-item {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   padding: 7px 9px;
   border-radius: 9px;
   background: var(--surface);
@@ -534,6 +600,45 @@ html, body {
   background: var(--accent-soft);
   padding: 2px 7px;
   border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.w-item-assignee {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  padding: 1px 6px;
+  border-radius: 6px;
+  flex-shrink: 0;
+  max-width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.w-item-wi {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  padding: 1px 6px;
+  border-radius: 6px;
+  flex-shrink: 0;
+  max-width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.w-item-rm {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent-2);
+  background: var(--accent-soft-2);
+  padding: 1px 6px;
+  border-radius: 6px;
   flex-shrink: 0;
 }
 

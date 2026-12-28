@@ -1,8 +1,8 @@
 """Localhost-only HTTP API server for TimeCheck (工数手账).
 
-Binds strictly to 127.0.0.1 — never exposes any network interface, never triggers
-Windows Firewall prompts, supports real-time SSE sync between main dashboard and
-floating desktop widget, and cleanly auto-exits when all app windows close.
+Binds strictly to 127.0.0.1 — supports monthly 10-column CSV storage, natural-month
+CSV export, real-time SSE sync between main dashboard and floating desktop widget,
+and independent Windows taskbar icons via AppUserModelID + WM_SETICON.
 """
 
 from __future__ import annotations
@@ -18,10 +18,10 @@ import subprocess
 import threading
 import time
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 import webbrowser
 
-from .startup import StartupManager
+from .startup import StartupManager, find_pythonw
 from .storage import WorklogStorage
 from .win_helper import (
     compute_dock_position,
@@ -33,9 +33,12 @@ from .win_helper import (
 MAIN_WINDOW_TITLE = "工数手账 · TimeCheck"
 WIDGET_WINDOW_TITLE = "工数速记 · 桌面小插件"
 
+MAIN_APP_ID = "Ariayy.TimeCheck.Main"
+WIDGET_APP_ID = "Ariayy.TimeCheck.Widget"
+
 # Logical DIP sizes (scaled automatically for Windows 100%/125%/150% DPI)
-WIDGET_LOGICAL_WIDTH = 440
-WIDGET_LOGICAL_HEIGHT_EXPANDED = 436
+WIDGET_LOGICAL_WIDTH = 560
+WIDGET_LOGICAL_HEIGHT_EXPANDED = 438
 WIDGET_LOGICAL_HEIGHT_COMPACT = 210
 
 
@@ -70,11 +73,11 @@ def find_edge_or_chrome() -> Path | None:
 def launch_browser_app(
     url: str,
     *,
-    width: int = 1180,
-    height: int = 780,
+    width: int = 1280,
+    height: int = 800,
     pos: tuple[int, int] | None = None,
 ) -> None:
-    """Open URL in a clean frameless-style Edge/Chrome desktop app window."""
+    """Open URL in a clean Edge/Chrome desktop app window."""
     browser = find_edge_or_chrome()
     if browser is not None:
         args = [
@@ -103,6 +106,7 @@ class TimeCheckServer(ThreadingHTTPServer):
     ) -> None:
         self.base_dir = Path(base_dir)
         self.web_dir = self.base_dir / "web"
+        self.icon_path = self.base_dir / "assets" / "app.ico"
         self.storage = WorklogStorage(self.base_dir)
         self.startup = StartupManager(self.base_dir)
         self.auto_shutdown = auto_shutdown
@@ -120,6 +124,22 @@ class TimeCheckServer(ThreadingHTTPServer):
     @property
     def base_url(self) -> str:
         return f"http://127.0.0.1:{self.server_address[1]}"
+
+    def _relaunch_cmd(self, widget: bool = False) -> str:
+        pyw = find_pythonw()
+        entry = self.base_dir / "app.pyw"
+        suffix = " --widget" if widget else ""
+        return f'"{pyw}" "{entry}"{suffix}'
+
+    def apply_main_taskbar_identity(self, wait_seconds: float = 0.0) -> dict[str, Any]:
+        return configure_window(
+            MAIN_WINDOW_TITLE,
+            wait_seconds=wait_seconds,
+            app_id=MAIN_APP_ID,
+            display_name="工数手账 TimeCheck",
+            icon_path=self.icon_path,
+            relaunch_command=self._relaunch_cmd(widget=False),
+        )
 
     def subscribe(self) -> queue.Queue[str]:
         q: queue.Queue[str] = queue.Queue(maxsize=32)
@@ -149,8 +169,14 @@ class TimeCheckServer(ThreadingHTTPServer):
 
     def open_main_window(self) -> dict[str, Any]:
         if focus_window_by_title(MAIN_WINDOW_TITLE):
+            self.apply_main_taskbar_identity(wait_seconds=0.0)
             return {"ok": True, "reused": True}
-        launch_browser_app(f"{self.base_url}/", width=1180, height=780)
+        launch_browser_app(f"{self.base_url}/", width=1320, height=820)
+        threading.Thread(
+            target=self.apply_main_taskbar_identity,
+            kwargs={"wait_seconds": 6.0},
+            daemon=True,
+        ).start()
         return {"ok": True, "reused": False}
 
     def open_widget_window(self) -> dict[str, Any]:
@@ -160,7 +186,15 @@ class TimeCheckServer(ThreadingHTTPServer):
         phys_w, phys_h = widget_physical_size(compact)
 
         if focus_window_by_title(WIDGET_WINDOW_TITLE):
-            configure_window(WIDGET_WINDOW_TITLE, topmost=pinned, activate=True)
+            configure_window(
+                WIDGET_WINDOW_TITLE,
+                topmost=pinned,
+                activate=True,
+                app_id=WIDGET_APP_ID,
+                display_name="工数小插件 TimeCheck",
+                icon_path=self.icon_path,
+                relaunch_command=self._relaunch_cmd(widget=True),
+            )
             return {"ok": True, "reused": True}
 
         pos = compute_dock_position(phys_w, phys_h, margin=scale_px(20))
@@ -171,7 +205,6 @@ class TimeCheckServer(ThreadingHTTPServer):
             pos=pos,
         )
 
-        # Apply Win32 topmost + exact dock position asynchronously as soon as window appears
         def _pin_when_ready() -> None:
             configure_window(
                 WIDGET_WINDOW_TITLE,
@@ -182,6 +215,10 @@ class TimeCheckServer(ThreadingHTTPServer):
                 height=phys_h,
                 activate=True,
                 wait_seconds=6.0,
+                app_id=WIDGET_APP_ID,
+                display_name="工数小插件 TimeCheck",
+                icon_path=self.icon_path,
+                relaunch_command=self._relaunch_cmd(widget=True),
             )
 
         threading.Thread(target=_pin_when_ready, daemon=True).start()
@@ -195,9 +232,7 @@ class TimeCheckServer(ThreadingHTTPServer):
             if self._active_clients > 0:
                 return False
             if self._ever_connected:
-                # 4s grace period allows F5 refresh or switching main <-> widget
                 return (now - self._last_disconnect_at) > 4.0
-            # If browser never connected after 35s, clean up
             return (now - self._started_at) > 35.0
 
     def request_shutdown(self) -> None:
@@ -211,11 +246,20 @@ class TimeCheckServer(ThreadingHTTPServer):
         threading.Thread(target=self.shutdown, daemon=True).start()
 
 
+def _parse_entry_route(path: str) -> tuple[str, int]:
+    """Parse /api/entries/<YYYY-MM>/<row_index>."""
+    prefix = "/api/entries/"
+    tail = path[len(prefix) :].strip("/")
+    parts = tail.split("/")
+    if len(parts) != 2:
+        raise ValueError("记录路径格式错误")
+    return parts[0], int(parts[1])
+
+
 class TimeCheckRequestHandler(BaseHTTPRequestHandler):
     server: TimeCheckServer
 
     def log_message(self, format: str, *args: Any) -> None:
-        # Silent by default (pythonw has no console)
         return
 
     def _send_json(self, payload: Any, status: int = HTTPStatus.OK) -> None:
@@ -251,6 +295,8 @@ class TimeCheckRequestHandler(BaseHTTPRequestHandler):
             self._send_json(
                 {
                     "entries": data["entries"],
+                    "months": data["months"],
+                    "current_month": data["current_month"],
                     "version": data["version"],
                     "csv_path": data["csv_path"],
                     "data_dir": str(self.server.storage.data_dir),
@@ -266,13 +312,18 @@ class TimeCheckRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/export/csv":
-            csv_bytes = self.server.storage.csv_path.read_bytes()
+            qs = parse_qs(parsed.query)
+            month_param = qs.get("month", [None])[0]
+            try:
+                filename, csv_bytes = self.server.storage.export_month_csv_bytes(month_param)
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "text/csv; charset=utf-8")
-            self.send_header(
-                "Content-Disposition", 'attachment; filename="worklogs.csv"'
-            )
+            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
             self.send_header("Content-Length", str(len(csv_bytes)))
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(csv_bytes)
             return
@@ -294,9 +345,7 @@ class TimeCheckRequestHandler(BaseHTTPRequestHandler):
 
         try:
             if path == "/api/entries":
-                result = self.server.storage.add_entry(
-                    body.get("date"), body.get("hours"), body.get("content")
-                )
+                result = self.server.storage.add_entry(body)
                 self.server.broadcast_change("entry_added")
                 self._send_json(result, HTTPStatus.CREATED)
                 return
@@ -314,7 +363,6 @@ class TimeCheckRequestHandler(BaseHTTPRequestHandler):
 
             if path == "/api/settings":
                 settings = self.server.storage.update_settings(body)
-                # If startup_mode changed while startup is already enabled, refresh the .lnk
                 if "startup_mode" in body and self.server.startup.is_enabled():
                     self.server.startup.set_enabled(True, mode=settings["startup_mode"])
                 self.server.broadcast_change("settings")
@@ -329,6 +377,11 @@ class TimeCheckRequestHandler(BaseHTTPRequestHandler):
             if path == "/api/main/open":
                 res = self.server.open_main_window()
                 self._send_json(res)
+                return
+
+            if path == "/api/main/window":
+                win_res = self.server.apply_main_taskbar_identity(wait_seconds=0.0)
+                self._send_json({"ok": True, "window": win_res})
                 return
 
             if path == "/api/widget/window":
@@ -367,6 +420,10 @@ class TimeCheckRequestHandler(BaseHTTPRequestHandler):
                     width=width,
                     height=height,
                     activate=False,
+                    app_id=WIDGET_APP_ID,
+                    display_name="工数小插件 TimeCheck",
+                    icon_path=self.server.icon_path,
+                    relaunch_command=self.server._relaunch_cmd(widget=True),
                 )
                 if patch:
                     self.server.broadcast_change("settings")
@@ -374,7 +431,9 @@ class TimeCheckRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/backup":
-                res = self.server.storage.create_manual_backup()
+                month = body.get("month")
+                res = self.server.storage.create_monthly_backup(month)
+                self.server.broadcast_change("backup")
                 self._send_json(res)
                 return
 
@@ -384,8 +443,12 @@ class TimeCheckRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/open-csv":
-                os.startfile(str(self.server.storage.csv_path))
-                self._send_json({"ok": True})
+                month = body.get("month") or self.server.storage.current_month()
+                csv_path = self.server.storage.month_csv_path(month)
+                if not csv_path.exists():
+                    self.server.storage._write_month_rows_atomic(month, [])
+                os.startfile(str(csv_path))
+                self._send_json({"ok": True, "path": str(csv_path)})
                 return
 
             if path == "/api/open-startup-dir":
@@ -412,11 +475,9 @@ class TimeCheckRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"error": "未知接口"}, HTTPStatus.NOT_FOUND)
             return
         try:
-            entry_id = int(path.rsplit("/", 1)[-1])
+            month, row_index = _parse_entry_route(path)
             body = self._read_json_body()
-            result = self.server.storage.update_entry(
-                entry_id, body.get("date"), body.get("hours"), body.get("content")
-            )
+            result = self.server.storage.update_entry(month, row_index, body)
             self.server.broadcast_change("entry_updated")
             self._send_json(result)
         except (ValueError, IndexError) as exc:
@@ -431,8 +492,8 @@ class TimeCheckRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"error": "未知接口"}, HTTPStatus.NOT_FOUND)
             return
         try:
-            entry_id = int(path.rsplit("/", 1)[-1])
-            result = self.server.storage.delete_entry(entry_id)
+            month, row_index = _parse_entry_route(path)
+            result = self.server.storage.delete_entry(month, row_index)
             self.server.broadcast_change("entry_deleted")
             self._send_json(result)
         except (ValueError, IndexError) as exc:

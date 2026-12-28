@@ -25,9 +25,9 @@ def main() -> None:
     generate_app_icon(ico_path, png_path)
     print(f"[OK] Icon generated: {ico_path}")
 
-    # Initialize data/worklogs.csv with UTF-8 BOM header
+    # Initialize current month data/worklogs_YYYY-MM.csv with UTF-8 BOM header
     storage = WorklogStorage(BASE_DIR)
-    print(f"[OK] Data file ready: {storage.csv_path}")
+    print(f"[OK] Monthly data file ready: {storage.month_csv_path(storage.current_month())}")
 
     mgr = StartupManager(BASE_DIR)
     main_lnk = BASE_DIR / "工数手账.lnk"
