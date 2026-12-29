@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes
+import os
 from pathlib import Path
+import subprocess
 import time
 
 user32 = ctypes.windll.user32
@@ -364,3 +366,35 @@ def focus_window_by_title(title_substring: str) -> bool:
         user32.ShowWindow(wintypes.HWND(hwnd), SW_RESTORE)
     user32.SetForegroundWindow(wintypes.HWND(hwnd))
     return True
+
+
+def open_folder_in_explorer(folder_path: Path) -> str:
+    """Open a folder reliably in Windows File Explorer from any worker thread."""
+    target = Path(folder_path).resolve()
+    target.mkdir(parents=True, exist_ok=True)
+    norm = os.path.normpath(str(target))
+
+    windir = Path(os.environ.get("WINDIR", r"C:\Windows"))
+    explorer = windir / "explorer.exe"
+    if explorer.exists():
+        subprocess.Popen([str(explorer), norm], close_fds=True)
+        return norm
+
+    # Fallback: COM-initialized ShellExecuteW
+    return open_file_in_shell(target)
+
+
+def open_file_in_shell(file_path: Path) -> str:
+    """Open a file with its default Windows application, initializing COM STA on worker threads."""
+    target = Path(file_path).resolve()
+    norm = os.path.normpath(str(target))
+
+    ole32 = ctypes.windll.ole32
+    hr_init = ole32.CoInitializeEx(None, 2)  # COINIT_APARTMENTTHREADED
+    need_uninit = hr_init in (0, 1)
+    try:
+        os.startfile(norm)
+    finally:
+        if need_uninit:
+            ole32.CoUninitialize()
+    return norm

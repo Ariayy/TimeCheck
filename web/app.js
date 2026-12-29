@@ -1542,20 +1542,39 @@
     });
 
     // Native Explorer / Excel actions
-    const openDataDir = () => api("/api/open-data-dir", { method: "POST" }).catch((e) => showToast(e.message, "error"));
-    const openCsv = () =>
-      api("/api/open-csv", {
-        method: "POST",
-        body: JSON.stringify({ month: $("exportMonthInput").value || currentMonthISO() }),
-      }).catch((e) => showToast(e.message, "error"));
+    const openDataDir = async () => {
+      try {
+        const res = await api("/api/open-data-dir", { method: "POST", body: JSON.stringify({}) });
+        showToast(`已打开数据目录${res.path ? `：${res.path}` : ""}`, "success");
+      } catch (e) {
+        showToast(e.message || "打开数据目录失败", "error");
+      }
+    };
+    const openCsv = async () => {
+      try {
+        const month = $("exportMonthInput").value || currentMonthISO();
+        await api("/api/open-csv", {
+          method: "POST",
+          body: JSON.stringify({ month }),
+        });
+        showToast(`正在打开 ${month} 月度 CSV`, "success");
+      } catch (e) {
+        showToast(e.message || "打开 CSV 失败", "error");
+      }
+    };
 
     $("openDataDirBtn").addEventListener("click", openDataDir);
     $("drawerOpenDataBtn").addEventListener("click", openDataDir);
     $("openCsvBtn").addEventListener("click", openCsv);
     $("drawerOpenCsvBtn").addEventListener("click", openCsv);
-    $("openStartupDirBtn").addEventListener("click", () =>
-      api("/api/open-startup-dir", { method: "POST" }).catch((e) => showToast(e.message, "error"))
-    );
+    $("openStartupDirBtn").addEventListener("click", async () => {
+      try {
+        await api("/api/open-startup-dir", { method: "POST", body: JSON.stringify({}) });
+        showToast("已打开系统启动目录", "success");
+      } catch (e) {
+        showToast(e.message || "打开启动目录失败", "error");
+      }
+    });
     $("reloadBtn").addEventListener("click", () => loadState(false));
 
     $("createBackupBtn").addEventListener("click", async () => {

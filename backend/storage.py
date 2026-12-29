@@ -219,10 +219,12 @@ class WorklogStorage:
 
     def __init__(self, base_dir: Path) -> None:
         self.base_dir = Path(base_dir)
+        self.config_dir = self.base_dir / "config"
         self.data_dir = self.base_dir / "data"
         self.backup_dir = self.data_dir / "backups"
         self.legacy_csv_path = self.data_dir / "worklogs.csv"
-        self.settings_path = self.data_dir / "settings.json"
+        self.legacy_settings_path = self.data_dir / "settings.json"
+        self.settings_path = self.config_dir / "settings.json"
         self._lock = threading.RLock()
         self._ensure_initialized()
 
@@ -238,8 +240,22 @@ class WorklogStorage:
         return dt.date.today().strftime("%Y-%m")
 
     def _ensure_initialized(self) -> None:
+        self.config_dir.mkdir(parents=True, exist_ok=True)
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.backup_dir.mkdir(parents=True, exist_ok=True)
+        # Migrate legacy data/settings.json -> config/settings.json so data/ stays pure CSV
+        if self.legacy_settings_path.exists():
+            if not self.settings_path.exists():
+                shutil.move(str(self.legacy_settings_path), str(self.settings_path))
+            else:
+                self.legacy_settings_path.unlink(missing_ok=True)
+        # Clean up legacy runtime file if left in data/
+        legacy_runtime = self.data_dir / ".runtime.json"
+        if legacy_runtime.exists():
+            try:
+                legacy_runtime.unlink()
+            except OSError:
+                pass
         if not self.settings_path.exists():
             self._save_settings_atomic(dict(DEFAULT_SETTINGS))
         self._migrate_legacy_csv_if_needed()
@@ -738,6 +754,7 @@ class WorklogStorage:
                 return dict(DEFAULT_SETTINGS)
 
     def _save_settings_atomic(self, settings: dict[str, Any]) -> None:
+        self.config_dir.mkdir(parents=True, exist_ok=True)
         tmp = self.settings_path.with_suffix(".json.tmp")
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(settings, f, ensure_ascii=False, indent=2)

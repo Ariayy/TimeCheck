@@ -1,5 +1,6 @@
-# Local personal worklog data & backups (NEVER commit personal records)
+# Local personal worklog data, backups & user config (NEVER commit personal records)
 data/
+config/
 
 # Machine-specific Windows shortcuts (generated locally via setup_shortcuts.py)
 *.lnk

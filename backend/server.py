@@ -27,6 +27,8 @@ from .win_helper import (
     compute_dock_position,
     configure_window,
     focus_window_by_title,
+    open_file_in_shell,
+    open_folder_in_explorer,
     scale_px,
 )
 
@@ -438,8 +440,8 @@ class TimeCheckRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/open-data-dir":
-                os.startfile(str(self.server.storage.data_dir))
-                self._send_json({"ok": True})
+                opened = open_folder_in_explorer(self.server.storage.data_dir)
+                self._send_json({"ok": True, "path": opened})
                 return
 
             if path == "/api/open-csv":
@@ -447,15 +449,13 @@ class TimeCheckRequestHandler(BaseHTTPRequestHandler):
                 csv_path = self.server.storage.month_csv_path(month)
                 if not csv_path.exists():
                     self.server.storage._write_month_rows_atomic(month, [])
-                os.startfile(str(csv_path))
-                self._send_json({"ok": True, "path": str(csv_path)})
+                opened = open_file_in_shell(csv_path)
+                self._send_json({"ok": True, "path": opened})
                 return
 
             if path == "/api/open-startup-dir":
-                startup_dir = self.server.startup.startup_dir
-                startup_dir.mkdir(parents=True, exist_ok=True)
-                os.startfile(str(startup_dir))
-                self._send_json({"ok": True})
+                opened = open_folder_in_explorer(self.server.startup.startup_dir)
+                self._send_json({"ok": True, "path": opened})
                 return
 
             if path == "/api/ping":

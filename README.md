@@ -113,6 +113,8 @@ TimeCheck/
 │   └── icon_gen.py         # 零依赖纯 Python 多分辨率 .ico / .png 图标生成器
 ├── web/                    # 100% 离线本地前端界面（主界面 + 悬浮小插件）
 ├── assets/                 # 应用图标 (.ico / .png)
+├── config/                 # 本地配置文件 (settings.json，与数据分离)
+├── data/                   # 纯净的按月 CSV 工数数据 (worklogs_YYYY-MM.csv) 与 backups/
 └── docs/screenshots/       # README 展示截图
 ```
 

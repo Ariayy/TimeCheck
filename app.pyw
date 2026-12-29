@@ -21,7 +21,7 @@ if str(BASE_DIR) not in sys.path:
 from backend.icon_gen import generate_app_icon
 from backend.server import start_server
 
-RUNTIME_FILE = BASE_DIR / "data" / ".runtime.json"
+RUNTIME_FILE = BASE_DIR / "config" / ".runtime.json"
 _LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
